@@ -35,6 +35,7 @@ import { stripDigitPrefix } from './artist-normalize.js';
 import { primaryArtist } from './artist-credit.js';
 import { MB_USER_AGENT, mbAcquire } from './mb-client.mjs';
 import { sleep, idle, stopRequested, dbWriteWithRetry } from './worker-helpers.mjs';
+import { lastfmUsable } from './lastfm-pro.js';
 
 const { dbPath, lastfmApiKey, discogs } = workerData;
 
@@ -119,6 +120,17 @@ const _findAnyQueue = db.prepare(
           MAX(CASE WHEN genre_enrich_discogs IS NULL THEN 1 ELSE 0 END) AS need_dg
    FROM files
    WHERE (genre_enrich_lastfm IS NULL OR genre_enrich_mb IS NULL OR genre_enrich_discogs IS NULL)
+     AND artist IS NOT NULL AND trim(artist) != ''
+   GROUP BY lower(trim(artist))
+   LIMIT 1`
+);
+const _findAnyQueueNoLf = db.prepare(
+  `SELECT artist, lower(trim(artist)) AS norm,
+          0 AS need_lf,
+          MAX(CASE WHEN genre_enrich_mb      IS NULL THEN 1 ELSE 0 END) AS need_mb,
+          MAX(CASE WHEN genre_enrich_discogs IS NULL THEN 1 ELSE 0 END) AS need_dg
+   FROM files
+   WHERE (genre_enrich_mb IS NULL OR genre_enrich_discogs IS NULL)
      AND artist IS NOT NULL AND trim(artist) != ''
    GROUP BY lower(trim(artist))
    LIMIT 1`
@@ -275,6 +287,10 @@ const HTTP_TIMEOUT_MS = 10_000;
 const _dgHeaders = discogsHeaders(discogs);
 
 // ── Phase 1: Last.fm ──────────────────────────────────────────────────────────
+// A key Last.fm refuses (since 1 December 2026: no Last.fm Pro) answers 403 to every artist. The run then
+// fills MusicBrainz and Discogs and leaves Last.fm queued instead of marking every artist as an error.
+let _lfOff = false;
+
 async function fetchLastfm(artistName) {
   if (!lastfmApiKey) throw new Error('No Last.fm API key configured');
   const clean = primaryArtist(artistName);
@@ -351,6 +367,11 @@ async function runLastfm(row) {
     const genre = _lc(await fetchLastfm(name));
     await dbWriteWithRetry(() => _setLf.run(genre ?? null, genre ? 'ok' : 'nf', row.norm));
   } catch (e) {
+    if (e.httpStatus === 403) {
+      _lfOff = true;
+      parentPort.postMessage({ type: 'fileError', message: `Last.fm refused the API key (${e.message}); continuing without Last.fm` });
+      return 0;
+    }
     try { await dbWriteWithRetry(() => _setLf.run(null, 'error', row.norm)); } catch { /* ignore */ }
     parentPort.postMessage({ type: 'fileError', message: `Last.fm "${name}": ${e.message}` });
   }
@@ -408,6 +429,10 @@ async function run() {
 
 
   parentPort.postMessage({ type: 'ready' });
+  if (!(await lastfmUsable(lastfmApiKey))) {
+    _lfOff = true;
+    parentPort.postMessage({ type: 'lastfmProRequired' });
+  }
   postStats();
 
   while (!stopRequested()) {
@@ -416,14 +441,14 @@ async function run() {
     // counters (Last.fm / MB / Discogs) advance together and the compare table
     // populate with side-by-side data from the first artist onward — instead
     // of draining Last.fm completely before MB and Discogs ever start.
-    const row = _findAnyQueue.get();
+    const row = (_lfOff ? _findAnyQueueNoLf : _findAnyQueue).get();
     if (row) {
       if (_isJunkArtist(row.artist)) {
         await dbWriteWithRetry(() => _markJunk.run(row.norm));
         bump();
         continue;
       }
-      if (row.need_lf) { await sleep(await runLastfm(row)); if (stopRequested()) break; }
+      if (row.need_lf && !_lfOff) { await sleep(await runLastfm(row)); if (stopRequested()) break; }
       if (row.need_mb) { await sleep(await runMb(row));     if (stopRequested()) break; }
       if (row.need_dg) { await sleep(await runDiscogs(row));if (stopRequested()) break; }
       bump();
@@ -433,7 +458,7 @@ async function run() {
     // Fallback: in case _findAnyQueue returned nothing but a per-source
     // single-row query still finds work (race against the migration or apply
     // endpoints), drain them individually before idling.
-    let row2 = _findLfQueue.get();
+    let row2 = _lfOff ? null : _findLfQueue.get();
     if (row2) { await sleep(await runLastfm(row2)); bump(); continue; }
     row2 = _findMbQueue.get();
     if (row2) { await sleep(await runMb(row2)); bump(); continue; }

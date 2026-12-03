@@ -80,3 +80,7 @@ services:
       # YouTube Downloads  (type: youtube)
       # VELVET_ENABLE_YOUTUBE: "true"
       # VELVET_YOUTUBE_SUBDIR: YouTube          # optional — omit to use /music directly
+
+      # Web port. Overrides "port" in save/conf/default.json without changing the file.
+      # Useful with network_mode: host when 3000 is taken (change the ports: mapping too otherwise).
+      # PORT: "3100"

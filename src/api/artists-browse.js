@@ -28,6 +28,7 @@ import { fetchPublicJson, fetchPublicUrlBuffer } from '../util/ssrf-check.js';
 import { MB_USER_AGENT } from '../util/mb-client.mjs';
 import { discogsHeaders } from '../util/discogs-headers.js';
 import { userDbVpaths } from './db.js';
+import { lastfmUsable } from '../util/lastfm-pro.js';
 
 const __dirname = getDirname(import.meta.url);
 
@@ -346,7 +347,7 @@ async function searchDiscogsArtistCandidates(artistName, max = 8) {
 
 async function fetchFromLastfm(artistName) {
   const lfm = config.program?.lastFM;
-  if (!lfm?.apiKey) return null;
+  if (!(await lastfmUsable(lfm?.apiKey))) return null;
 
   const url = `https://ws.audioscrobbler.com/2.0/?method=artist.getInfo&artist=${encodeURIComponent(artistName)}&api_key=${lfm.apiKey}&format=json`;
   try {

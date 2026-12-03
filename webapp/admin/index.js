@@ -2736,9 +2736,9 @@ const advancedView = Vue.component('advanced-view', {
                 <table>
                   <tbody>
                     <tr>
-                      <td><b>{{ t('admin.settings.labelPort') }}</b> {{params.port}}</td>
+                      <td><b>{{ t('admin.settings.labelPort') }}</b> {{params.port}}<div v-if="params.portFromEnv" style="font-size:.82rem;color:var(--t2);margin-top:4px">{{ t('admin.settings.portFromEnv') }}</div></td>
                       <td>
-                        <a v-on:click="openModal('edit-port-modal')" class="btn-sm btn-sm-edit">{{ t('admin.common.edit') }}</a>
+                        <a v-if="!params.portFromEnv" v-on:click="openModal('edit-port-modal')" class="btn-sm btn-sm-edit">{{ t('admin.common.edit') }}</a>
                       </td>
                     </tr>
                     <tr>
@@ -6276,6 +6276,7 @@ const similarArtistsView = Vue.component('similar-artists-view', {
       hasTidalSecret: false,
       tidalCountry: 'US',
       hasLastfmKey: false,
+      lastfmProRequired: false,
       pending: false,
       testArtist: '',
       testing: false,
@@ -6301,6 +6302,7 @@ const similarArtistsView = Vue.component('similar-artists-view', {
       const r = this.testResult;
       if (!r || r.ok) return '';
       if (r.error === 'not-configured') return this.t('admin.similar.notConfigured');
+      if (r.error === 'lastfm-pro') return this.t('admin.similar.lastfmProRequired');
       return r.error || this.t('admin.similar.testFailed');
     },
   },
@@ -6394,7 +6396,8 @@ const similarArtistsView = Vue.component('similar-artists-view', {
               </div>
 
               <div v-if="source === 'lastfm'" style="margin-top:1rem;font-size:.9rem;">
-                <p :style="{ color: hasLastfmKey ? 'var(--green)' : 'var(--red)', marginBottom:'.5rem' }">{{ hasLastfmKey ? t('admin.similar.lastfmKeySet') : t('admin.similar.lastfmKeyMissing') }}</p>
+                <p v-if="hasLastfmKey && lastfmProRequired" role="status" style="color:var(--red);margin-bottom:.5rem;">{{ t('admin.similar.lastfmProRequired') }}</p>
+                <p v-else :style="{ color: hasLastfmKey ? 'var(--green)' : 'var(--red)', marginBottom:'.5rem' }">{{ hasLastfmKey ? t('admin.similar.lastfmKeySet') : t('admin.similar.lastfmKeyMissing') }}</p>
                 <button type="button" class="btn-small btn-flat" v-on:click="openLastfm()">{{ t('admin.similar.openLastfm') }}</button>
               </div>
             </div>
@@ -6468,6 +6471,7 @@ const similarArtistsView = Vue.component('similar-artists-view', {
         this.hasTidalSecret = d.hasTidalSecret === true;
         this.tidalCountry = d.tidalCountry || 'US';
         this.hasLastfmKey = d.hasLastfmKey === true;
+        this.lastfmProRequired = d.lastfmProRequired === true;
         this.lbToken = '';
         this.tidalSecret = '';
         this.loaded = true;
@@ -9516,6 +9520,7 @@ const genreEnricherView = Vue.component('genre-enricher-view', {
       currentArtist: null,
       currentPhase: null,
       processedCount: 0,
+      lastfmProRequired: false,
       stats: {
         total: 0, done: 0, found: 0, not_found: 0, errors: 0, queued: 0,
         lfQueue: 0, mbQueue: 0, dgQueue: 0,
@@ -9580,6 +9585,7 @@ const genreEnricherView = Vue.component('genre-enricher-view', {
         this.currentArtist  = d.currentArtist;
         this.currentPhase   = d.currentPhase;
         this.processedCount = d.processedCount;
+        this.lastfmProRequired = d.lastfmProRequired === true;
         if (d.stats) this.stats = d.stats;
       } catch (e) { console.debug('[velvet]', e?.message ?? e); }
       this._timer = setTimeout(() => this.loadStatus(), (this.running || this.pendingStart) ? 2000 : 15000);
@@ -9866,6 +9872,7 @@ const genreEnricherView = Vue.component('genre-enricher-view', {
             <div class="card-content">
               <span class="card-title">{{ t('admin.genreEnricher.title') }}</span>
               <p style="margin-bottom:1rem;color:#aaa;font-size:.88rem;">{{ t('admin.genreEnricher.desc') }}</p>
+              <p v-if="lastfmProRequired" role="status" style="margin-bottom:1rem;color:var(--red);font-size:.88rem;">{{ t('admin.genreEnricher.lastfmProRequired') }}</p>
 
               <!-- Progress bar -->
               <div style="background:var(--raised2);border-radius:8px;padding:1rem;margin-bottom:1.25rem;">

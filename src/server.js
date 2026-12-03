@@ -605,7 +605,7 @@ export async function serveIt(configFile) {
 
     let hint = `Failed to start on ${config.program.address || '::'}:${config.program.port}.`;
     if (err.code === 'EADDRINUSE') {
-      hint = `Port ${config.program.port} is already in use — stop whatever is bound to it or set a different "port" in your config.`;
+      hint = `Port ${config.program.port} is already in use — stop whatever is bound to it or ${config.getPortFromEnv() ? 'set a different PORT environment variable' : 'set a different "port" in your config, or the PORT environment variable'}.`;
     } else if (err.code === 'EADDRNOTAVAIL' || err.code === 'EAFNOSUPPORT') {
       hint = `Address "${config.program.address}" is not available on this host (${err.code}). Try setting "address": "0.0.0.0" in your config.`;
     } else if (err.code === 'EACCES') {

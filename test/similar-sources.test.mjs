@@ -8,13 +8,13 @@ import { startServer } from './helpers/server.mjs';
 const ADMIN = { username: 'admin', password: 'admin123' };
 const BOB   = { username: 'bob',   password: 'bob123', admin: false };
 const LB_TOKEN = 'lb-user-token';
-const DEFAULT_ALG = 'session_based_days_7500_session_300_contribution_3_threshold_10_limit_100_filter_True_skip_30';
+const DEFAULT_ALG = 'session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30';
 
 // One stand-in for MusicBrainz, ListenBrainz (labs + API), TIDAL (auth + API) and Last.fm,
 // each under its own path prefix, answering in the shape the real services use.
 function fakeUpstream() {
   const calls = [];
-  const state = { failLabs: false };
+  const state = { failLabs: false, lastfmPro: false };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; });
@@ -64,6 +64,7 @@ function fakeUpstream() {
         }
       }
       if (p === '/lastfm/2.0/') {
+        if (state.lastfmPro) return json(403, { error: 33, message: 'Pro Required - The owner of this API key must have an active Pro subscription to call this method' });
         if (u.searchParams.get('method') === 'artist.getSimilar') {
           return json(200, { similarartists: { artist: [{ name: 'Artist B', match: '0.8', mbid: '' }] } });
         }
@@ -209,5 +210,31 @@ describe('similar-artist sources', () => {
     const saved = JSON.parse(await fs.readFile(path.join(srv.tmpDir, 'config.json'), 'utf8')).similarArtists;
     assert.equal(saved.source, 'off');
     assert.equal(saved.listenbrainzToken, LB_TOKEN);
+  });
+
+  it('a Last.fm key without Pro hands similar artists to ListenBrainz and tells the admin', async () => {
+    up.state.lastfmPro = true;
+    try {
+      await post('/api/v1/admin/similar-artists/config', { source: 'lastfm' });
+      const r = await similar('Artist A');
+      assert.deepEqual([r.displayArtists, r.source], [['Artist B'], 'ListenBrainz']);
+      assert.equal((await get('/api/v1/lastfm/status', bob)).similarArtists, true, 'Auto-DJ keeps its similar mode');
+
+      const cfg = await get('/api/v1/admin/similar-artists/config');
+      assert.deepEqual([cfg.source, cfg.lastfmProRequired, cfg.ready.lastfm], ['lastfm', true, false]);
+      const t = await (await post('/api/v1/admin/similar-artists/test', { artist: 'Artist A', source: 'lastfm' })).json();
+      assert.deepEqual([t.ok, t.error], [false, 'lastfm-pro']);
+
+      const lastfmCalls = up.calls.filter(c => c.path === '/lastfm/2.0/').length;
+      await similar('Artist B');
+      assert.equal(up.calls.filter(c => c.path === '/lastfm/2.0/').length, lastfmCalls, 'a refused key is not asked again');
+
+      assert.equal((await post('/api/v1/admin/lastfm/config', { enabled: true, apiKey: 'k2', apiSecret: 's' })).status, 200);
+      up.state.lastfmPro = false;
+      assert.equal((await get('/api/v1/admin/similar-artists/config')).lastfmProRequired, false, 'a new key is tried again');
+    } finally {
+      up.state.lastfmPro = false;
+      await post('/api/v1/admin/similar-artists/config', { source: 'off' });
+    }
   });
 });

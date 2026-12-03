@@ -40,6 +40,7 @@ import { getDirname } from '../util/esm-helpers.js';
 import { stripDigitPrefix } from '../util/artist-normalize.js';
 import { createWorkerController } from '../util/worker-controller.js';
 import { discogsCredentials } from './discogs.js';
+import { lastfmProRequired, noteLastfmAnswer } from '../util/lastfm-pro.js';
 
 const __dirname = getDirname(import.meta.url);
 
@@ -78,6 +79,10 @@ const _ge = createWorkerController({
       _processedCount = msg.processedCount ?? _processedCount;
     }
     if (msg.type === 'fileError') winston.warn(`[genre-enricher] ${msg.message}`);
+    if (msg.type === 'lastfmProRequired') {
+      noteLastfmAnswer(_lastfmKey(), true);
+      winston.warn('[genre-enricher] Last.fm needs Last.fm Pro for this API key; enriching from MusicBrainz and Discogs only');
+    }
   },
 });
 
@@ -112,6 +117,7 @@ export function setup(velvet) {
         currentArtist:  _currentArtist,
         currentPhase:   _currentPhase,
         processedCount: _processedCount,
+        lastfmProRequired: lastfmProRequired(_lastfmKey()),
         stats:          db.genreEnricherStats(),
       });
     } catch (e) { res.status(500).json({ error: e.message }); }

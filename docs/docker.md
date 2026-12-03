@@ -103,7 +103,7 @@ docker pull ghcr.io/aroundmyroom/velvet:latest
 Or pin to a specific release:
 
 ```shell
-docker pull ghcr.io/aroundmyroom/velvet:v0.10.6
+docker pull ghcr.io/aroundmyroom/velvet:v0.10.7
 ```
 
 ### compose.yaml (ghcr.io — recommended)
@@ -346,6 +346,25 @@ server by address instead (`ws://<docker-host>:8927/sendspin`, or
 ```
 
 If you change the port in *Admin → Velvet Rooms*, change the mapping too.
+
+### Another web port (host networking)
+
+With `network_mode: host` the container cannot remap port 3000. When another
+service already uses it (Dokploy, for example), set the `PORT` environment
+variable. It wins over `port` in `save/conf/default.json` and is never written
+back to that file, so it also works on platforms that do not back up mounted
+files:
+
+```yaml
+services:
+  velvet:
+    network_mode: host
+    environment:
+      PORT: "3100"
+```
+
+`VELVET_PORT` does the same and wins when both are set. DLNA, the Sendspin
+listener and a separate Subsonic port keep their own settings.
 
 ---
 

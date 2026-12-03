@@ -8,11 +8,13 @@ import * as config from '../state/config.js';
 import * as db from '../db/manager.js';
 import { joiValidate } from '../util/validation.js';
 import WebError from '../util/web-error.js';
+import { LASTFM_PRO_REQUIRED, lastfmProRequired, lastfmUsable, noteLastfmAnswer } from '../util/lastfm-pro.js';
 
 const VELVET_VERSION = createRequire(import.meta.url)('../../package.json').version;
 const USER_AGENT = `Velvet/${VELVET_VERSION} ( https://github.com/aroundmyroom/Velvet )`;
 
-const DEFAULT_LB_ALGORITHM = 'session_based_days_7500_session_300_contribution_3_threshold_10_limit_100_filter_True_skip_30';
+// The 7500-day variant ranked side projects and generic radio rock above the obvious peers (The Beatles: Brian May, U2).
+const DEFAULT_LB_ALGORITHM = 'session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30';
 const SOURCES = ['listenbrainz', 'tidal', 'lastfm', 'off'];
 const LIST_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const ID_TTL_MS = 90 * 24 * 60 * 60 * 1000;
@@ -35,17 +37,19 @@ const urls = () => ({
 });
 
 const cfg = () => config.program.similarArtists ?? {};
-const source = () => cfg().source || 'listenbrainz';
+const chosenSource = () => cfg().source || 'listenbrainz';
 const lbAlgorithm = () => cfg().listenbrainzAlgorithm || DEFAULT_LB_ALGORITHM;
 const tidalCountry = () => cfg().tidalCountry || 'US';
 const lastfmKey = () => config.program.lastFM?.apiKey || '';
+// Last.fm without Pro answers nothing, so ListenBrainz stands in until the key works again.
+const source = () => (chosenSource() === 'lastfm' && lastfmProRequired(lastfmKey()) ? 'listenbrainz' : chosenSource());
 
 const fold = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 function ready(src) {
   if (src === 'listenbrainz') return true;
   if (src === 'tidal') return Boolean(cfg().tidalClientId && cfg().tidalClientSecret);
-  if (src === 'lastfm') return Boolean(lastfmKey());
+  if (src === 'lastfm') return Boolean(lastfmKey()) && !lastfmProRequired(lastfmKey());
   return false;
 }
 
@@ -222,8 +226,12 @@ async function tidalSimilar(name, fresh) {
 
 // ── Last.fm ─────────────────────────────────────────────────────────────────
 async function lastfmGet(method, params) {
-  const qs = new URLSearchParams({ method, ...params, api_key: lastfmKey(), format: 'json' });
+  const key = lastfmKey();
+  const qs = new URLSearchParams({ method, ...params, api_key: key, format: 'json' });
   const r = await getJson(`${urls().lastfm}/2.0/?${qs}`);
+  const proRequired = r.json?.error === LASTFM_PRO_REQUIRED;
+  if (r.status === 200 || proRequired) noteLastfmAnswer(key, proRequired);
+  if (proRequired) throw Object.assign(new Error('Last.fm needs Last.fm Pro for this API key'), { code: 'lastfm-pro' });
   if (r.json?.error === 6) return null;
   if (r.status !== 200 || r.json?.error) throw fail('Last.fm', r);
   return r.json;
@@ -259,6 +267,7 @@ export async function similarArtistList(name) {
   try {
     return await listFrom(source(), name, false);
   } catch (e) {
+    if (e.code === 'lastfm-pro') return similarArtistList(name);
     console.warn(`[similar] ${similarSourceLabel()} "${name}": ${e.message}`);
     return null;
   }
@@ -271,6 +280,7 @@ export async function topTracksFor(name, limit = 50) {
     const list = source() === 'lastfm' ? (lastfmKey() ? await lastfmTopTracks(String(name)) : []) : await lbTopTracks(String(name));
     return list.slice(0, limit);
   } catch (e) {
+    if (e.code === 'lastfm-pro') return topTracksFor(name, limit);
     console.warn(`[similar] top tracks "${name}": ${e.message}`);
     return [];
   }
@@ -300,11 +310,13 @@ async function editConfig(edit) {
 export function setup(velvet) {
   const adminOnly = (req) => { if (req.user.admin !== true) throw new WebError('Admin only', 403); };
 
-  velvet.get('/api/v1/admin/similar-artists/config', (req, res) => {
+  velvet.get('/api/v1/admin/similar-artists/config', async (req, res) => {
     adminOnly(req);
+    await lastfmUsable(lastfmKey(), urls().lastfm);
     const c = cfg();
     res.json({
-      source: source(),
+      source: chosenSource(),
+      lastfmProRequired: lastfmProRequired(lastfmKey()),
       ready: Object.fromEntries(SOURCES.filter(s => s !== 'off').map(s => [s, ready(s)])),
       listenbrainzAlgorithm: c.listenbrainzAlgorithm || '',
       defaultAlgorithm: DEFAULT_LB_ALGORITHM,
@@ -347,7 +359,8 @@ export function setup(velvet) {
       artist: Joi.string().trim().min(1).max(200).required(),
       source: Joi.string().valid('listenbrainz', 'tidal', 'lastfm').optional(),
     }), req.body);
-    const src = req.body.source || source();
+    const src = req.body.source || chosenSource();
+    if (src === 'lastfm' && lastfmProRequired(lastfmKey())) return res.json({ source: src, ok: false, error: 'lastfm-pro', artists: [] });
     if (!ready(src)) return res.json({ source: src, ok: false, error: 'not-configured', artists: [] });
     const t0 = Date.now();
     try {
@@ -355,7 +368,7 @@ export function setup(velvet) {
       const notFound = list.length === 0 && !(await sourceKnows(src, req.body.artist));
       res.json({ source: src, ok: true, ms: Date.now() - t0, artists: inLibrary(list.slice(0, 25)), total: list.length, notFound });
     } catch (e) {
-      res.json({ source: src, ok: false, ms: Date.now() - t0, error: e.message, artists: [] });
+      res.json({ source: src, ok: false, ms: Date.now() - t0, error: e.code === 'lastfm-pro' ? e.code : e.message, artists: [] });
     }
   });
 

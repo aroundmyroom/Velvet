@@ -669,9 +669,9 @@ small local window for instant boot, then lazy-loads the rest from here.
 
 | Method | Endpoint | Body | Description |
 |---|---|---|---|
-| `GET` | `/api/v1/admin/config` | — | Full server configuration. |
+| `GET` | `/api/v1/admin/config` | — | Full server configuration. `portFromEnv`: true when the `PORT` or `VELVET_PORT` environment variable sets `port`. |
 | `POST` | `/api/v1/admin/lock-api` | `{ lock: bool }` | Lock or unlock the admin API. |
-| `POST` | `/api/v1/admin/config/port` | `{ port }` | Change port (triggers restart). |
+| `POST` | `/api/v1/admin/config/port` | `{ port }` | Change port (triggers restart). 409 while the `PORT` or `VELVET_PORT` environment variable sets the port. |
 | `POST` | `/api/v1/admin/config/address` | `{ address }` | Change listen address. |
 | `POST` | `/api/v1/admin/config/secret` | `{ strength }` | Regenerate JWT secret (invalidates all tokens). |
 | `POST` | `/api/v1/admin/config/noupload` | `{ noUpload: bool }` | Toggle uploads server-wide. |
@@ -829,9 +829,9 @@ The DLNA port also serves the audio itself under `/media/<vpath>/<path>` and cac
 
 | Method | Endpoint | Body | Description |
 |---|---|---|---|
-| `GET` | `/api/v1/admin/similar-artists/config` | — | Returns `{ source, ready, listenbrainzAlgorithm, defaultAlgorithm, hasListenbrainzToken, topTracksToken, tidalClientId, hasTidalSecret, tidalCountry, hasLastfmKey }`. `source`: `listenbrainz` \| `tidal` \| `lastfm` \| `off`. `ready`: `{ listenbrainz, tidal, lastfm }`, whether each source can answer. `listenbrainzAlgorithm`: `""` = `defaultAlgorithm`. `topTracksToken`: which ListenBrainz token top tracks use, `"own"` (set here), `"user"` (a user's scrobbling token) or `null`. Secrets are never returned. |
+| `GET` | `/api/v1/admin/similar-artists/config` | — | Returns `{ source, ready, listenbrainzAlgorithm, defaultAlgorithm, hasListenbrainzToken, topTracksToken, tidalClientId, hasTidalSecret, tidalCountry, hasLastfmKey, lastfmProRequired }`. `source`: `listenbrainz` \| `tidal` \| `lastfm` \| `off`. `ready`: `{ listenbrainz, tidal, lastfm }`, whether each source can answer. `listenbrainzAlgorithm`: `""` = `defaultAlgorithm`. `topTracksToken`: which ListenBrainz token top tracks use, `"own"` (set here), `"user"` (a user's scrobbling token) or `null`. `lastfmProRequired`: Last.fm refused the key with error 33 (no Last.fm Pro); while true, `ready.lastfm` is false and a `lastfm` source is answered by ListenBrainz. With a Last.fm key whose state is unknown, this call asks Last.fm once. Secrets are never returned. |
 | `POST` | `/api/v1/admin/similar-artists/config` | `{ source, listenbrainzAlgorithm?, lbToken?, tidalClientId?, tidalSecret?, tidalCountry? }` | Save config. `source` is required. `listenbrainzAlgorithm`: letters, digits and `_` only, `""` = default. `tidalCountry`: two letters. For `lbToken`, `tidalClientId` and `tidalSecret`: leaving it out keeps it, `""` removes it (`lbToken`, not `token`, because a body `token` is read as the login token). Returns `{}`. |
-| `POST` | `/api/v1/admin/similar-artists/test` | `{ artist, source? }` | Ask a source (default: the chosen one) directly, skipping the stored answer; the new answer is stored. Returns `{ source, ok, ms, artists, total }`: `artists` = the top 25 as `{ name, mbid, score, inLibrary }` (`score` 0–1; TIDAL's is derived from rank), `total` = how many the source returned. On failure `{ source, ok: false, ms, error, artists: [] }`; `error` is `"not-configured"` when the source is not set up. |
+| `POST` | `/api/v1/admin/similar-artists/test` | `{ artist, source? }` | Ask a source (default: the chosen one) directly, skipping the stored answer; the new answer is stored. Returns `{ source, ok, ms, artists, total }`: `artists` = the top 25 as `{ name, mbid, score, inLibrary }` (`score` 0–1; TIDAL's is derived from rank), `total` = how many the source returned. On failure `{ source, ok: false, ms, error, artists: [] }`; `error` is `"not-configured"` when the source is not set up, `"lastfm-pro"` when Last.fm refuses the key for want of Last.fm Pro. |
 | `POST` | `/api/v1/admin/similar-artists/clear-cache` | — | Empty the `similar_cache` table (lists and artist IDs of every source). Returns `{ removed }` (number of rows). |
 
 ---
@@ -1240,7 +1240,7 @@ All endpoints require admin token. The Genre Enricher worker queries Last.fm, Mu
 
 | Method | Endpoint | Body / Query | Description |
 |---|---|---|---|
-| `GET`  | `/api/v1/admin/genre-enricher/status` | — | Live worker status + stats (`enriched`, `applied`, per-source `ok`/`nf`/`error`/`queued`, current artist, current phase). |
+| `GET`  | `/api/v1/admin/genre-enricher/status` | — | Live worker status + stats (`enriched`, `applied`, per-source `ok`/`nf`/`error`/`queued`, current artist, current phase). `lastfmProRequired`: true when Last.fm refused the key for want of Last.fm Pro; the worker then skips Last.fm. |
 | `POST` | `/api/v1/admin/genre-enricher/start` | — | Start the background worker. |
 | `POST` | `/api/v1/admin/genre-enricher/stop` | — | Stop the worker after the current artist. |
 | `POST` | `/api/v1/admin/genre-enricher/reset-errors` | `{ source? }` | Reset rows with `genre_enrich_* = 'error'` to NULL for retry (one source, or all). A `source` other than `lastfm`/`mb`/`discogs` → `400`. |

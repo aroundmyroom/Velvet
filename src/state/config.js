@@ -364,6 +364,25 @@ export async function setup(configFileArg) {
   }
 
   program = await schema.validateAsync(programData, { allowUnknown: true });
+  applyEnvPort();
+}
+
+// Container platforms (Dokploy, host networking for DLNA) set the port without touching the mounted
+// config. It wins over the file for this run and is never written back.
+let portFromEnv = false;
+function applyEnvPort() {
+  const raw = (process.env.VELVET_PORT || process.env.PORT || '').trim();
+  portFromEnv = raw !== '';
+  if (!portFromEnv) return;
+  const port = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!(port >= 1 && port <= 65535)) {
+    throw new Error(`${process.env.VELVET_PORT ? 'VELVET_PORT' : 'PORT'} must be a whole number from 1 to 65535, got "${raw}"`);
+  }
+  program.port = port;
+}
+
+export function getPortFromEnv() {
+  return portFromEnv;
 }
 
 let isHttps = false;

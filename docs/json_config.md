@@ -70,7 +70,9 @@ A heavily edited config would look like:
 
 ## Port
 
-Defaults to 3000 if not set
+Defaults to 3000 if not set.
+
+The `PORT` environment variable (or `VELVET_PORT`, which wins when both are set) overrides `port` without changing the file. This is meant for containers whose platform sets the port, such as Dokploy, or for host networking when 3000 is taken. With the variable set, *Admin → Settings* shows the port as set by the environment and hides its Edit button. A value that is not a whole number from 1 to 65535 stops Velvet at boot with an error.
 
 ## Folders
 
@@ -550,7 +552,7 @@ Where similar artists (Auto-DJ similar mode, artist pages, Home shelves, AI DJ) 
 | Key | Default | Description |
 |-----|---------|-------------|
 | `source` | `"listenbrainz"` | `listenbrainz`, `tidal`, `lastfm` (uses `lastFM.apiKey`, needs Last.fm Pro from 1 December 2026) or `off`. |
-| `listenbrainzAlgorithm` | `""` | Name of the ListenBrainz Labs similar-artists algorithm. Empty = Velvet's default. |
+| `listenbrainzAlgorithm` | `""` | Name of the ListenBrainz Labs similar-artists algorithm. Empty = Velvet's default (`session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30`). |
 | `listenbrainzToken` | `""` | ListenBrainz user token for top tracks. Empty = the `listenbrainz-token` of a user (admins first). |
 | `tidalClientId` | `""` | Client ID of a TIDAL developer app. |
 | `tidalClientSecret` | `""` | Client Secret of that app. |

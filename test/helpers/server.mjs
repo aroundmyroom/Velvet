@@ -73,6 +73,12 @@ async function waitForScanComplete(baseUrl, timeoutMs = 30_000) {
  * @param {Object}   [opts.extraFolders]             Extra library mounts
  * @param {Object}   [opts.extraConfig]              Extra top-level config keys
  */
+// A PORT in the developer's shell would move the server away from the port the helper picked.
+function withoutPortEnv(env) {
+  const { PORT: _p, VELVET_PORT: _v, ...rest } = env;
+  return rest;
+}
+
 export async function startServer(opts = {}) {
   const {
     dlnaMode     = 'disabled',
@@ -83,6 +89,7 @@ export async function startServer(opts = {}) {
     users        = [],
     extraFolders = {},
     extraConfig  = {},
+    env          = {},
   } = opts;
 
   const musicDir = await ensureFixtures();
@@ -128,7 +135,7 @@ export async function startServer(opts = {}) {
     {
       cwd: REPO_ROOT,
       stdio: captureLogs ? 'inherit' : ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, NODE_ENV: 'test' },
+      env: { ...withoutPortEnv(process.env), NODE_ENV: 'test', ...(typeof env === 'function' ? env(port) : env) },
     },
   );
 

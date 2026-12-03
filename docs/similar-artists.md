@@ -28,9 +28,9 @@ Until now Velvet used Last.fm (`artist.getSimilar`) for this. From **1 December 
 
 What we found when testing:
 
-- **ListenBrainz** is excellent for niche and electronic artists: Klinik gives Nitzer Ebb, Suicide Commando, Front Line Assembly and more. For very popular artists the list can drift towards general pop: Depeche Mode also brings Brian May and The Beatles. Velvet only uses the names you have in your library, so the effect is smaller than the raw list suggests.
+- **ListenBrainz** is excellent for niche and electronic artists: Klinik gives Nitzer Ebb, Suicide Commando, Front Line Assembly and more. For very popular artists the list can drift towards general pop, because ListenBrainz counts what people play in the same listening session, not what sounds alike. Velvet only uses the names you have in your library, so the effect is smaller than the raw list suggests. Since v0.10.7 Velvet's default algorithm is `session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30`. The earlier default (`…days_7500…contribution_3_threshold_10_limit_100_filter_True_skip_30`) put Brian May, David Gilmour and U2 near the top for The Beatles; the new one starts with Pink Floyd, The Rolling Stones, Queen and David Bowie.
 - **TIDAL** gives a good list from a large catalogue, but in rank order only, without a score. Read the [TIDAL developer terms](https://developer.tidal.com/) before you use it; we could not find published rate limits.
-- **Last.fm** works exactly as before, as long as the key's owner has Pro.
+- **Last.fm** works exactly as before, as long as the key's owner has Pro. Without Pro, Last.fm answers every request with error 33 (*Pro Required*). Velvet then notices this, uses ListenBrainz in its place, and shows it in red on the Similar artists page. After 6 hours, or as soon as a different Last.fm key is saved, it tries Last.fm again.
 
 ### Considered and rejected
 
@@ -51,7 +51,7 @@ Go to **Admin panel → Similar artists**, choose a source, fill in what it need
 
 1. Choose **ListenBrainz**. Similar artists work right away; no account is needed.
 2. Optional, for top tracks: paste a **ListenBrainz user token** (on [listenbrainz.org/settings](https://listenbrainz.org/settings/), under *User Token*). Without one Velvet borrows the token of a user who connected ListenBrainz for scrobbling, admins first. The page shows which one is used.
-3. Optional: an **algorithm**. Leave it empty for Velvet's default. Only change it if you know the names of the ListenBrainz Labs similar-artists algorithms; it may contain letters, digits and underscores.
+3. Optional: an **algorithm**. Leave it empty for Velvet's default (`session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30`). Only change it if you know the names of the ListenBrainz Labs similar-artists algorithms; it may contain letters, digits and underscores.
 4. Click **Save**.
 
 ListenBrainz works with MusicBrainz artist IDs, not names. Velvet finds the ID like this:
@@ -137,7 +137,8 @@ You can test a source before choosing it, as long as it is set up (TIDAL credent
 | Very popular artists get general pop names | The way ListenBrainz's data works for big artists. Only names in your library are used. Try TIDAL if it bothers you. |
 | `TIDAL login answered 401` | Wrong Client ID or Secret. Copy them again from the TIDAL developer dashboard. |
 | TIDAL finds no artist | The name is spelled differently on TIDAL, or the artist is not in that country's catalogue. Try another country code. |
-| `Last.fm answered …` with an error about the API key | Invalid key, or from 1 December 2026: the key's owner has no Last.fm Pro. |
+| `Last.fm answered …` with an error about the API key | Invalid key. |
+| "Last.fm refuses this API key: since 1 December 2026 it needs Last.fm Pro" | The key's owner has no Last.fm Pro. Velvet uses ListenBrainz meanwhile; choose ListenBrainz or TIDAL to make that permanent. |
 | Subsonic top tracks show only your own play counts | No ListenBrainz token: set one on the Similar artists page, or connect ListenBrainz as a user. With Last.fm as the source: no Last.fm key. |
 | Auto-DJ's Similar Artists switch is greyed out | The source is Off, or not set up (see the first row). |
 | A changed source or cleared answers do not show in the player | The 6-hour in-memory layer. Restart Velvet. |
@@ -147,8 +148,8 @@ You can test a source before choosing it, as long as it is set up (TIDAL credent
 Choosing another source here does not remove every Last.fm use. These still need a Last.fm API key, and therefore Last.fm Pro from 1 December 2026:
 
 - **Scrobbling to Last.fm** (or use [ListenBrainz](listenbrainz.md) or [multi-scrobbler](multi-scrobbler.md)).
-- **Artist biography** on the artist page (`artist.getInfo`). Without a key the bio comes from TheAudioDB when it has one.
-- **Genre Enricher**: its Last.fm source, and starting a run ([genre-enricher.md](genre-enricher.md)).
+- **Artist biography** on the artist page (`artist.getInfo`). Without a key, or with a key Last.fm refuses for want of Pro, the bio comes from TheAudioDB when it has one.
+- **Genre Enricher**: its Last.fm source, and starting a run ([genre-enricher.md](genre-enricher.md)). Without Pro a run fills MusicBrainz and Discogs only.
 - **Subsonic getSimilarSongs**, only its last fallback: Last.fm `track.getSimilar` when Velvet's own radio chain finds nothing.
 
 ## Configuration

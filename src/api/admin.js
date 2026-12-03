@@ -1024,6 +1024,7 @@ export function setup(velvet) {
     res.json({
       address: config.program.address,
       port: config.program.port,
+      portFromEnv: config.getPortFromEnv(),
       noUpload: config.program.noUpload,
       writeLogs: config.program.writeLogs,
       logRetention: config.program.logRetention || '14d',
@@ -1069,6 +1070,7 @@ export function setup(velvet) {
       port: Joi.number().required()
     });
     joiValidate(schema, req.body);
+    if (config.getPortFromEnv()) throw new WebError('The port is set by the PORT environment variable', 409);
 
     await admin.editPort(req.body.port);
     res.json({});

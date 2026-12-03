@@ -1,3 +1,41 @@
+## v0.10.7 (2026-12-03)
+
+Last.fm Pro fallback, better ListenBrainz, PORT env var
+
+### Added
+
+- **`PORT` environment variable** ([#134](https://github.com/aroundmyroom/Velvet/issues/134)).
+  It overrides `port` in the config file for that run and is never written
+  back, so a container platform such as Dokploy can set it, and host
+  networking (needed for DLNA and speaker discovery) works when 3000 is taken.
+  `VELVET_PORT` does the same and wins when both are set. A value that is not
+  a whole number from 1 to 65535 stops Velvet at boot with a clear error.
+  *Admin → Settings* then shows the port as set by the environment instead of
+  an Edit button, and `POST /api/v1/admin/config/port` answers 409.
+
+### Changed
+
+- **Better similar artists from ListenBrainz.** The default ListenBrainz
+  algorithm is now `session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30`.
+  The old default ranked Brian May, David Gilmour and U2 near the top for The
+  Beatles; the new one starts with Pink Floyd, The Rolling Stones, Queen and
+  David Bowie. A custom algorithm set on the Similar artists page is kept.
+
+### Fixed
+
+- **Last.fm keys without Pro no longer silence similar artists.** Since
+  1 December 2026 Last.fm answers every data request with error 33
+  (*Pro Required*) unless the key's owner has Last.fm Pro. With Last.fm as the
+  similar-artists source, Velvet now sees that, answers from ListenBrainz
+  instead (Auto-DJ's similar mode keeps working), and says so in red on the
+  Similar artists page and in the Test box. It tries Last.fm again after 6 hours
+  or when a different key is saved.
+- **The Genre Enricher no longer marks every artist as a Last.fm error.**
+  Without Pro, a run checks the key once, then fills MusicBrainz and Discogs
+  and leaves the Last.fm column queued. The Genre Enricher page shows why.
+- **Artist pages stop asking Last.fm for a biography** once Last.fm has refused
+  the key; TheAudioDB still supplies one when it has it.
+
 ## v0.10.6 (2026-11-27)
 
 Sendspin spec update and dependency updates
