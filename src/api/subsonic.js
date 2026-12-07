@@ -22,6 +22,7 @@ import * as db from '../db/manager.js';
 import * as scrobblerApi from './scrobbler.js';
 import * as multiScrobblerApi from './multi-scrobbler.js';
 import { Scrobbler } from './scrobbler.js';
+import { LASTFM_PRO_REQUIRED, lastfmUsable, noteLastfmAnswer } from '../util/lastfm-pro.js';
 import { topTracksFor } from './similar-sources.js';
 import * as dbQueue from '../db/task-queue.js';
 import * as scanProgress from '../state/scan-progress.js';
@@ -1997,10 +1998,12 @@ export function setup(velvet) {
   // A radio chain picked by Velvet's Auto-DJ (src/autodj/): each track chosen
   // against the one before it. Music Assistant uses this for its radio mode.
   // id may be a song, album or artist id (the album/artist's first song seeds it).
-  // Last.fm track.getSimilar remains the fallback when the chain finds nothing.
-  const lastfmSimilarSongs = (req, row, count) => new Promise(resolve => {
-    if (!Scrobbler.apiKey || !row.artist || !row.title) return resolve([]);
-    Scrobbler.GetSimilarSongs({ artist: row.artist, track: row.title }, (data) => {
+  // Last.fm track.getSimilar remains the fallback when the chain finds nothing, while the key has Last.fm Pro.
+  const lastfmSimilarSongs = async (req, row, count) => {
+    const key = Scrobbler.apiKey;
+    if (!row.artist || !row.title || !(await lastfmUsable(key))) return [];
+    return new Promise(resolve => Scrobbler.GetSimilarSongs({ artist: row.artist, track: row.title }, (data) => {
+      if (data?.error === LASTFM_PRO_REQUIRED) noteLastfmAnswer(key, true);
       try {
         const songs = [];
         for (const t of (data?.similartracks?.track || []).slice(0, count)) {
@@ -2010,8 +2013,8 @@ export function setup(velvet) {
         }
         resolve(songs);
       } catch { resolve([]); }
-    }, count);
-  });
+    }, count));
+  };
 
   const handleSimilarSongs = async (req, res, keyName) => {
     const id    = req.query.id    || req.body?.id;

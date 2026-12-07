@@ -269,7 +269,7 @@ Song results in `search2`/`search3` match the query against **title, artist, or 
 | `getArtistInfo2` | ✅ | Same |
 | `getAlbumInfo` | ⚠️ | Returns empty `notes` |
 | `getAlbumInfo2` | ⚠️ | Same |
-| `getSimilarSongs` | ✅ | Radio chain by Velvet's Auto-DJ (`src/autodj/`), `count` tracks (default 50, max 100), seed excluded; `id` may be a song, album or artist id. Last.fm `track.getSimilar` is only the fallback when the chain finds nothing (needs a Last.fm key, Pro from 1 December 2026) |
+| `getSimilarSongs` | ✅ | Radio chain by Velvet's Auto-DJ (`src/autodj/`), `count` tracks (default 50, max 100), seed excluded; `id` may be a song, album or artist id. Last.fm `track.getSimilar` is only the fallback when the chain finds nothing (needs a Last.fm key whose owner has Last.fm Pro; without Pro Velvet skips it) |
 | `getSimilarSongs2` | ✅ | Same |
 | `getTopSongs` | ✅ | `count` default 50, max 200. The artist's songs ranked by Velvet play counts (all users) blended with ListenBrainz `top-recordings-for-artist` (with a ListenBrainz token), or Last.fm `artist.getTopTracks` when Last.fm is the [similar-artists source](similar-artists.md); one version per song |
 

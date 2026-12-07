@@ -145,12 +145,18 @@ You can test a source before choosing it, as long as it is set up (TIDAL credent
 
 ## What still needs Last.fm
 
-Choosing another source here does not remove every Last.fm use. These still need a Last.fm API key, and therefore Last.fm Pro from 1 December 2026:
+Choosing another source here does not remove every Last.fm use.
 
-- **Scrobbling to Last.fm** (or use [ListenBrainz](listenbrainz.md) or [multi-scrobbler](multi-scrobbler.md)).
+**No Pro needed.** Last.fm [changed its plan](https://support.last.fm/t/api-keys-will-require-pro-from-1st-december/121030) before 1 December 2026: these work with any existing API key.
+
+- **Scrobbling to Last.fm**, now playing, and connecting a user's Last.fm account (`track.scrobble`, `track.updateNowPlaying`, `auth.*`).
+
+**Needs Last.fm Pro.** Velvet checks the key once (every 6 hours at most) and skips these when Last.fm refuses it:
+
 - **Artist biography** on the artist page (`artist.getInfo`). Without a key, or with a key Last.fm refuses for want of Pro, the bio comes from TheAudioDB when it has one.
 - **Genre Enricher**: its Last.fm source, and starting a run ([genre-enricher.md](genre-enricher.md)). Without Pro a run fills MusicBrainz and Discogs only.
 - **Subsonic getSimilarSongs**, only its last fallback: Last.fm `track.getSimilar` when Velvet's own radio chain finds nothing.
+- **Artist info** for the player (`/api/v1/lastfm/artist-info`: bio, tags, listener counts).
 
 ## Configuration
 

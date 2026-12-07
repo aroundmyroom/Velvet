@@ -211,7 +211,7 @@ The Open Subsonic extension layer (`openSubsonic: true`) allows newer clients to
 | FFmpeg | Audio processing | Only tool covering all formats; transcoding + waveform + repair + tag writing in one binary |
 | LRCLIB | Lyrics | Free, no API key, synced LRC timestamps, open-source; duration-matched first |
 | Discogs | Album art | Best catalogue depth for physical/vinyl releases; free personal-use API; cacheable images |
-| Last.fm | Scrobbling + artist bio | De facto scrobbling standard; API key needs Last.fm Pro from 1 December 2026 |
+| Last.fm | Scrobbling + artist bio | De facto scrobbling standard; scrobbling works without Pro, the artist bio needs Last.fm Pro from 1 December 2026 |
 | ListenBrainz / TIDAL | Similar artists for Auto-DJ | ListenBrainz needs no key and gives a score; TIDAL is a free developer app; Last.fm stays available as a third source |
 | Butterchurn | Milkdrop visualizer | 20+ years of community presets; WebGL; open-source; no alternative has this library |
 | audioMotion-analyzer | Spectrum visualizer | Logarithmic scaling, octave bands, multiple modes; saves ~500 lines of custom canvas code |

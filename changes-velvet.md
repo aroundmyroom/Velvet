@@ -1,3 +1,36 @@
+## v0.10.8 (unreleased)
+
+Security updates, and Last.fm scrobbling without Pro
+
+### Security
+
+- **minimatch 11.0.5 → 11.0.10** (one high, two moderate). Long wildcard
+  patterns compiled in quadratic time, the global pattern cache could keep
+  large expansions and exhaust memory, and `minimatch.escape()` could match
+  more or less than its input. Velvet reaches it through archiver (zip
+  downloads and backups) and the lint tooling. The `overrides` pin in
+  `package.json` moves to 11.0.10.
+- **cross-spawn 7.0.6 → 7.1.2** (critical, Windows only). Spawning a batch
+  file on Windows allowed command injection. It is only used by the lint
+  tooling (eslint), never by the running server.
+
+### Fixed
+
+- **Last.fm scrobbling needs no Pro after all.** Last.fm changed its plan:
+  scrobbling, now playing and connecting an account keep working with any
+  existing API key. Only the other methods need Last.fm Pro. The docs said
+  scrobbling needed Pro too; they now list which uses need it.
+- **Subsonic getSimilarSongs and the player's artist info** no longer ask
+  Last.fm once it has refused the key for want of Pro (`track.getSimilar`,
+  `artist.getInfo`), like similar artists, the bio and the Genre Enricher
+  since v0.10.7.
+
+### Dependencies
+
+- eslint 10.16.0, eslint-plugin-sonarjs 4.2.3 (development only), ws 8.23.1,
+  sharp 0.35.6, and the Trivy action in CI.
+- `npm audit` reports 0 vulnerabilities.
+
 ## v0.10.7 (2026-12-03)
 
 Last.fm Pro fallback, better ListenBrainz, PORT env var

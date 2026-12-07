@@ -7,7 +7,7 @@ Documentation of multi-scrobbler itself: <https://docs.multi-scrobbler.app/>.
 ## Why
 
 - **One place for all services.** Velvet talks to Last.fm and ListenBrainz directly. Everything else (Maloja, Koito, Libre.fm, teal.fm, Rocksky, …) goes through multi-scrobbler.
-- **Last.fm Pro.** From 1 December 2026 a Last.fm API key only works when its owner has Last.fm Pro. Velvet's own Last.fm scrobbling uses the admin's API key, and so does multi-scrobbler's Last.fm client, so both need Pro for Last.fm. multi-scrobbler does not get around that, but every other service keeps working without it.
+- **Last.fm Pro.** Last.fm changed its plan before 1 December 2026: scrobbling, now playing and signing in work with any existing API key, without Pro. Only a new API key, or the other API methods (artist info, tags, similar artists), need Last.fm Pro. Velvet's own Last.fm scrobbling and multi-scrobbler's Last.fm client therefore keep working with an existing key.
 
 ## How it works
 
@@ -143,7 +143,7 @@ Notes per service:
 - **Maloja**: create the API key in Maloja's admin panel under *API Keys*.
 - **Koito**: the token is under *Settings → API Keys* in Koito. Give only Koito's base URL; multi-scrobbler adds the API path itself.
 - **ListenBrainz**: the user token is on your ListenBrainz profile page. In the file the user field is `username`, in the environment `LZ_USER`.
-- **Last.fm**: after starting, authorise the client from multi-scrobbler's dashboard; Last.fm redirects back to `LASTFM_REDIRECT_URI` (`http://<host>:9078/lastfm/callback`). From 1 December 2026 this needs a Last.fm Pro account, the same as Velvet's own Last.fm scrobbling.
+- **Last.fm**: after starting, authorise the client from multi-scrobbler's dashboard; Last.fm redirects back to `LASTFM_REDIRECT_URI` (`http://<host>:9078/lastfm/callback`). Scrobbling works without Last.fm Pro, but a new API key can only be created with Pro.
 
 The full list of clients and their options is in the [multi-scrobbler documentation](https://docs.multi-scrobbler.app/configuration/). Restart the container after every config change.
 

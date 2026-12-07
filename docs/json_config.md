@@ -475,7 +475,7 @@ Velvet always uses SQLite (`velvet.sqlite` in `storage.dbDirectory`). The `db` o
 
 ## Last.fm (server-level)
 
-Controls the Last.fm integration for **all users**: scrobbling, the artist bio, the Genre Enricher's Last.fm source and, when Last.fm is chosen as the [similar-artists source](#similar-artists-similarartists), similar artists. From 1 December 2026 a Last.fm API key only works while its owner has Last.fm Pro.
+Controls the Last.fm integration for **all users**: scrobbling, the artist bio, the Genre Enricher's Last.fm source and, when Last.fm is chosen as the [similar-artists source](#similar-artists-similarartists), similar artists. Since 1 December 2026 scrobbling, now playing and connecting an account work with any existing API key; everything else (artist bio, Genre Enricher, similar artists and tracks) needs the key's owner to have Last.fm Pro, and so does creating a new key.
 
 > **Opt-out behaviour:** `lastFM.enabled` defaults to `true`. Last.fm is active unless you explicitly set `"enabled": false`. This is different from `radio`, which is opt-in.
 

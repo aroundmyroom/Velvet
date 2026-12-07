@@ -13,6 +13,7 @@ import WebError from '../util/web-error.js';
 import { artistLookupCandidates } from '../util/artist-credit.js';
 import { msActive } from './multi-scrobbler.js';
 import { similarActive, similarArtistList, similarCacheTag, similarSourceLabel } from './similar-sources.js';
+import { LASTFM_PRO_REQUIRED, lastfmUsable, noteLastfmAnswer } from '../util/lastfm-pro.js';
 
 const Scrobbler = new Scribble();
 
@@ -171,10 +172,12 @@ export function setup(velvet) {
     }
   });
 
-  velvet.get('/api/v1/lastfm/artist-info', (req, res) => {
+  velvet.get('/api/v1/lastfm/artist-info', async (req, res) => {
     if (!req.query.artist) return res.json({});
-    if (!Scrobbler.apiKey) return res.json({});
+    const key = Scrobbler.apiKey;
+    if (!(await lastfmUsable(key))) return res.json({});
     Scrobbler.GetArtistInfo(String(req.query.artist), (data) => {
+      if (data?.error === LASTFM_PRO_REQUIRED) noteLastfmAnswer(key, true);
       if (!data?.artist) return res.json({});
       try {
         const a = data.artist;
