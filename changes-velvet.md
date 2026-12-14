@@ -1,3 +1,17 @@
+## v0.10.9 (2026-12-14)
+
+Visualizer fix
+
+### Fixed
+
+- **The visualizer stopped opening after leaving Playing Now through a
+  similar artist.** With Visualizer (or Lyrics) open in Playing Now, a click on
+  a similar-artist chip opened the artist page without closing the panel, and
+  the visualizer was removed from the page with it. Every visualizer button
+  then failed (`Cannot read properties of null (reading 'classList')`) until
+  the page was reloaded. The panel now closes, and the visualizer goes back to
+  its place, whenever another view replaces Playing Now.
+
 ## v0.10.8 (2026-12-14)
 
 Security updates, Last.fm without Pro, new VoltViz scenes

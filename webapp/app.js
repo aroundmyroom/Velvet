@@ -1,5 +1,5 @@
 'use strict';
-const VELVET_VERSION = '0.10.8';
+const VELVET_VERSION = '0.10.9';
 // ── SERVER IDENTITY GUARD ────────────────────────────────────────────────────
 // Detects when this browser's localStorage belongs to a different Velvet
 // instance (fresh install, IP change, reverse-proxy swap, second server).
@@ -11492,6 +11492,12 @@ function _pnowPanelClose() {
   _pnowPanelSync();
 }
 
+// Views that write #content-body without setBody() (e.g. an artist profile opened from a similar-artist
+// chip) would drop the panel and the visualizer overlay inside it; put the overlay back home instead.
+new MutationObserver(() => {
+  if (_pnowPanel.kind && !_pnowPanelNode?.isConnected) _pnowPanelClose();
+}).observe(document.getElementById('content-body'), { childList: true });
+
 function _pnowPanelToggleFull() {
   _pnowPanel.full = !_pnowPanel.full;
   if (_pnowPanel.full && !document.fullscreenElement) {
@@ -11589,9 +11595,14 @@ function _pnowVizInto(panel) {
   }
 }
 
+// The panel may already be detached from the page, so look inside it too.
+function _pnowVizEl() {
+  return document.getElementById('viz-overlay') || _pnowPanelNode?.querySelector('#viz-overlay');
+}
+
 // Puts the visualizer back where index.html has it, still running (the caller decides whether to close it).
 function _pnowVizPark() {
-  const ov = document.getElementById('viz-overlay');
+  const ov = _pnowVizEl();
   if (!ov || !_pnowPanel.vizHome) return;
   ov.classList.add('pnow-viz-parked');
   const { parent, next } = _pnowPanel.vizHome;
@@ -11599,7 +11610,7 @@ function _pnowVizPark() {
 }
 
 function _pnowVizHome() {
-  const ov = document.getElementById('viz-overlay');
+  const ov = _pnowVizEl();
   if (!ov || !_pnowPanel.vizHome) return;
   _pnowPanel.vizObs?.disconnect();
   _pnowPanel.vizObs = null;
