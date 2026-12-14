@@ -204,7 +204,7 @@ scan runs in the background and Auto-DJ works from the first song. Full guides:
 - The queue is kept across page loads and devices
 - Keyboard shortcuts for all controls ([list](docs/accessibility.md#keyboard-shortcuts))
 - Command palette (Ctrl+K) to jump to any view or action
-- Full-screen visualizer: Milkdrop, Spectrum, AudioMotion, Lyrics, and VoltViz with more than 40 modern styles ([guide](docs/visualizer.md), [credits](#credits))
+- Full-screen visualizer: Milkdrop, Spectrum, AudioMotion, Lyrics, and VoltViz with more than 50 modern styles ([guide](docs/visualizer.md), [credits](#credits))
 
 ### Velvet Rooms (multi-room)
 

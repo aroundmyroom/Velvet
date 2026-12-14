@@ -63,7 +63,7 @@ const FULL_SIZE = new Set(['cybermatrix']);
 async function main() {
   const server = await serve();
   const base = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-webgpu'] });
+  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
   const setStage = async (width, height) => {
     await page.setViewportSize({ width, height });
@@ -82,7 +82,7 @@ async function main() {
 
   await page.goto(base + '/');
   const info = await page.evaluate(() => window.__smoke());
-  console.log(`VoltViz ${info.version}: ${info.list.length} visualizers, WebGPU adapter: ${info.gpu}`);
+  console.log(`VoltViz ${info.version}: ${info.list.length} visualizers`);
   console.log(`initial load: ${(requests.boot || []).join(', ')}`);
 
   const rows = [];
@@ -110,8 +110,7 @@ async function main() {
     const msgs = (errors[v.id] || []).filter(e => !/GPU stall|GL Driver Message|Automatic fallback to software WebGL|WebGL-/.test(e));
     const errs = msgs.filter(e => !e.startsWith('warning:'));
     const warns = msgs.filter(e => e.startsWith('warning:'));
-    // Headless Chromium exposes a SwiftShader WebGPU adapter but never composites WebGPU canvases into screenshots.
-    let status = v.webgpu ? 'webgpu-unavailable' : 'blank';
+    let status = 'blank';
     if (rendered) status = 'ok';
     if (state.active !== v.id || errs.length || state.csp.length) status = 'error';
     rows.push({ id: v.id, group: v.group, status, mean: a.mean.toFixed(1), std: a.std.toFixed(1), motion: motion.toFixed(2),
@@ -159,29 +158,36 @@ async function main() {
   });
 
   current = 'mountfail';
-  const webglId = info.list.find(v => v.group === 'webgl').id;
+  const webglId = rows.find(r => r.chunks.split(' ').includes('three'))?.id || 'kaleidoscope';
   const mountFail = await page.evaluate(id => window.__failMount(id), webglId);
+
+  current = 'notice';
+  const gl2Id = rows.find(r => r.chunks.split(' ').includes('webgl2'))?.id || 'liquidsmoke';
+  const notice = await page.evaluate(id => window.__noticeMount(id), gl2Id);
 
   await browser.close();
   server.close();
 
   const count = s => rows.filter(r => r.status === s).length;
-  const summary = { ok: count('ok'), blank: count('blank'), error: count('error'), 'webgpu-unavailable': count('webgpu-unavailable') };
+  const summary = { ok: count('ok'), blank: count('blank'), error: count('error') };
   console.log('\nsummary', JSON.stringify(summary));
   console.log('unknown id ->', fallback);
   console.log('idle analysers', JSON.stringify(evict));
   console.log('teardown', JSON.stringify(teardown));
   console.log(`mount failure (${webglId} without WebGL)`, JSON.stringify(mountFail));
+  console.log(`notice (${gl2Id} without WebGL2)`, JSON.stringify(notice));
   const leftovers = Object.entries(errors).filter(([k]) => ['boot', 'fallback', 'destroy'].includes(k));
   if (leftovers.length) console.log('other console output', JSON.stringify(leftovers).slice(0, 2000));
   const outFile = process.env.VOLTVIZ_SMOKE_OUT;
-  if (outFile) fs.writeFileSync(outFile, JSON.stringify({ info, rows, summary, fallback, evict, teardown, mountFail, requests }, null, 2));
+  if (outFile) fs.writeFileSync(outFile, JSON.stringify({ info, rows, summary, fallback, evict, teardown, mountFail, notice, requests }, null, 2));
   const failed = summary.error || summary.blank || teardown.rafCallsAfter || teardown.secondRafCallsAfter
     || teardown.inputEdges.join() !== 'destination' || !teardown.stageEmpty || teardown.cspTotal.length
     || (rows.length > 1 && evict.after >= evict.before)
     || !mountFail.createRejected || mountFail.rafCallsAfter || mountFail.inputEdges.join() !== 'destination' || !mountFail.stageEmpty
     || !mountFail.switchRejected || mountFail.keptStyle !== 'bars' || mountFail.layersAfterSwitch !== 1
-    || mountFail.finalInputEdges.join() !== 'destination' || !mountFail.finalStageEmpty;
+    || mountFail.finalInputEdges.join() !== 'destination' || !mountFail.finalStageEmpty
+    || notice.active !== gl2Id || !notice.canvas2d || notice.rafCallsAfter
+    || notice.inputEdges.join() !== 'destination' || !notice.stageEmpty;
   process.exitCode = failed ? 1 : 0;
 }
 

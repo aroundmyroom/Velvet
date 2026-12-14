@@ -1,0 +1,1 @@
+function e(e,t,n){let r=Math.max(0,t),i=Math.min(e.length,n);if(i<=r)return 0;let a=0;for(let t=r;t<i;t++)a+=e[t];return a/(i-r)}function t(e,t,n){return Math.round(e/(t/2)*n)}function n(e){return e.beat.isBeat||e.beat.accent>0}function r(e){return e.beat.isBeat?e.beat.strength:e.beat.accent}var i=.5;export{t as a,r as i,e as n,n as r,i as t};

@@ -7,13 +7,13 @@ export const VERSION: string = UPSTREAM_VERSION;
 
 const SETTINGS = { sensitivity: 1, speed: 1, hueShift: 0, scale: 1 };
 
-export function listVisualizers(): { id: string; name: string; group: string; webgpu: boolean }[] {
-  return META.map(({ id, name, group, webgpu }) => ({ id, name, group, webgpu }));
+export function listVisualizers(): { id: string; name: string; group: string }[] {
+  return META.map(({ id, name, group }) => ({ id, name, group }));
 }
 
 function resolveId(id: unknown): string {
   if (typeof id === 'string' && META.some(v => v.id === id)) return id;
-  return META.find(v => !v.webgpu)!.id;
+  return META[0].id;
 }
 
 let cssReady: Promise<void> | null = null;

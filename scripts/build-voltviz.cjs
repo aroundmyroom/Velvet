@@ -7,8 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const REPO = 'https://github.com/sanderdw/voltviz';
-// v0.35.1 (upstream publishes no git tags; this is the "0.35.1 (#37)" commit on main)
-const DEFAULT_REF = 'bff5e16c20b22bb631aa348254e63c74b01236f9';
+// v0.39.1 (upstream publishes no git tags; this is the "0.39.1 (#47)" commit on main)
+const DEFAULT_REF = 'a17ec1d5cac16f66ee636e6e6efce36d53893ad4';
 
 const DROPPED = {
   mossball: 'shaders are CC BY-NC 4.0 (non-commercial), incompatible with Velvet\'s GPLv3',
@@ -111,18 +111,17 @@ function writeMeta(dir, version) {
   const kept = entries.filter(e => !DROPPED[e.id]).map(e => {
     const file = ['.ts', '.tsx'].map(x => e.module + x).find(f => fs.existsSync(path.join(implDir, f)));
     const src = fs.readFileSync(path.join(implDir, file), 'utf8');
-    let group = 'canvas';
-    if (/from 'three'|lib\/three'|getContext\(\s*['"]webgl/.test(src)) group = 'webgl';
-    if (/lib\/webgpu'/.test(src)) group = 'webgpu';
+    if (/lib\/webgpu'/.test(src)) throw new Error(`${e.id} needs WebGPU; Velvet's picker no longer filters for it`);
+    const group = /from 'three'|lib\/(three|webgl2)'|getContext\(\s*['"]webgl/.test(src) ? 'webgl' : 'canvas';
     return { ...e, file, group };
   });
   const rows = kept.map(e =>
     `  { id: ${JSON.stringify(e.id)}, name: ${JSON.stringify(e.name)}, group: ${JSON.stringify(e.group)}, ` +
-    `webgpu: ${e.group === 'webgpu'}, load: () => import('../src/visualizers/impl/${e.file}').then(m => m.default) },`);
+    `load: () => import('../src/visualizers/impl/${e.file}').then(m => m.default) },`);
   fs.writeFileSync(path.join(dir, 'velvet/meta.ts'),
     "import type { VisualizerFactory } from '../src/visualizers/runtime/types';\n\n" +
     `export const UPSTREAM_VERSION = ${JSON.stringify(version)};\n\n` +
-    'export const META: { id: string; name: string; group: string; webgpu: boolean; load: () => Promise<VisualizerFactory> }[] = [\n' +
+    'export const META: { id: string; name: string; group: string; load: () => Promise<VisualizerFactory> }[] = [\n' +
     rows.join('\n') + '\n];\n');
   return kept;
 }

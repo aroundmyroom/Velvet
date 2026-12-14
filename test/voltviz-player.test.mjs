@@ -15,10 +15,9 @@ const src = fs.readFileSync(new URL('../webapp/app.js', import.meta.url), 'utf8'
 const block = src.slice(src.indexOf('// ── VOLTVIZ RENDERER'), src.indexOf('// ── Lyric helpers'));
 
 const STYLES = [
-  { id: 'bars', name: 'Bars', group: 'canvas', webgpu: false },
-  { id: 'tunnel', name: 'Tunnel', group: 'webgl', webgpu: false },
-  { id: 'kaleidoscope', name: 'Kaleidoscope', group: 'webgl', webgpu: false },
-  { id: 'pulsar', name: 'Pulsar', group: 'webgpu', webgpu: true },
+  { id: 'bars', name: 'Bars', group: 'canvas' },
+  { id: 'tunnel', name: 'Tunnel', group: 'webgl' },
+  { id: 'kaleidoscope', name: 'Kaleidoscope', group: 'webgl' },
 ];
 
 const deferred = () => {
@@ -67,7 +66,6 @@ function makePlayer(renderer, stored = null) {
   const ctx = {
     VELVET_VERSION: 'test',
     S: { queue: [{ bpm: 120 }], idx: 0 },
-    navigator: {},
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) },
     _uKey: k => `qa:${k}`,
     document: { getElementById: id => els[id] ?? null, createElement: () => ({ appendChild() {} }) },
@@ -94,14 +92,14 @@ function makePlayer(renderer, stored = null) {
 }
 
 describe('VoltViz player mode', () => {
-  it('offers only non-WebGPU styles without an adapter and starts the first one', async () => {
+  it('starts the first style and wraps around when stepping back', async () => {
     const r = makeRenderer();
     const p = makePlayer(r);
     await p.api.start({});
     assert.equal(p.api.styleId(), 'bars');
     assert.equal(r.created.length, 1);
     p.api.step(-1);
-    assert.equal(p.api.styleId(), 'kaleidoscope', 'previous wraps to the last non-WebGPU style');
+    assert.equal(p.api.styleId(), 'kaleidoscope', 'previous wraps to the last style');
   });
 
   it('falls back to the default style when the remembered one cannot start', async () => {

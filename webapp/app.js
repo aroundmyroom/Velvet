@@ -7388,17 +7388,7 @@ const VIZ = (() => {
   const VV_MODE = 4;
   const VV_URL  = `/assets/js/lib/voltviz/voltviz.js?v=${VELVET_VERSION}`;
   let _vvModPromise = null, _vvInst = null, _vvStyles = [], _vvStyleId = null;
-  let _vvGen = 0, _vvFallbackMode = 0, _vvGpuPromise = null;
-
-  // navigator.gpu exists in many browsers that still have no usable adapter (GPU blocklist, HW acceleration off).
-  function _vvHasWebGpu() {
-    if (!_vvGpuPromise) {
-      _vvGpuPromise = navigator.gpu
-        ? navigator.gpu.requestAdapter().then(a => !!a, () => false)
-        : Promise.resolve(false);
-    }
-    return _vvGpuPromise;
-  }
+  let _vvGen = 0, _vvFallbackMode = 0;
 
   function _vvLoadModule() {
     if (!_vvModPromise) {
@@ -7462,9 +7452,9 @@ const VIZ = (() => {
     const presetName = document.getElementById('viz-preset-name');
     if (presetName) presetName.textContent = t('player.ctrl.vizLoading');
     try {
-      const [mod, webgpu] = await Promise.all([_vvLoadModule(), _vvHasWebGpu()]);
+      const mod = await _vvLoadModule();
       if (gen !== _vvGen) return;
-      _vvStyles = mod.listVisualizers().filter(v => !v.webgpu || webgpu);
+      _vvStyles = mod.listVisualizers();
       if (!_vvStyles.length) throw new Error('no VoltViz visualizers available');
       _vvFillPicker();
       const stored = _vvReadStored();

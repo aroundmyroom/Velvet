@@ -67,9 +67,7 @@ window.__smoke = async () => {
   window.__ctx = ctx;
   window.__input = input;
   window.__viz = await vv.createVoltViz({ container: document.getElementById('stage'), audioContext: ctx, input, visualizer: list[0].id, bpm: 120 });
-  let gpu;
-  try { gpu = !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch { gpu = false; }
-  return { version: vv.VERSION, list, gpu, current: window.__viz.visualizer };
+  return { version: vv.VERSION, list, current: window.__viz.visualizer };
 };
 
 window.__inputEdges = () => [...(probe.edges.get(window.__input) ?? [])].map(n => n === window.__ctx.destination ? 'destination' : n.constructor.name);
@@ -114,6 +112,32 @@ window.__failMount = async id => {
     await new Promise(r => setTimeout(r, 300));
     out.finalInputEdges = window.__inputEdges();
     out.finalStageEmpty = stage.childElementCount === 0;
+  } finally {
+    HTMLCanvasElement.prototype.getContext = getContext;
+  }
+  return out;
+};
+
+// WebGL2 scenes draw a "GPU rendering not available" notice instead of rejecting; destroy must still clean up.
+window.__noticeMount = async id => {
+  const probe = window.__probe;
+  const stage = document.getElementById('stage');
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+    return /webgl/.test(type) ? null : getContext.call(this, type, ...rest);
+  };
+  const out = {};
+  try {
+    const viz = await window.__vv.createVoltViz({ container: stage, audioContext: window.__ctx, input: window.__input, visualizer: id });
+    out.active = viz.visualizer;
+    out.canvas2d = stage.querySelectorAll('canvas').length === 1;
+    viz.destroy();
+    await new Promise(r => setTimeout(r, 300));
+    const raf0 = probe.raf;
+    await new Promise(r => setTimeout(r, 1000));
+    out.rafCallsAfter = probe.raf - raf0;
+    out.inputEdges = window.__inputEdges();
+    out.stageEmpty = stage.childElementCount === 0;
   } finally {
     HTMLCanvasElement.prototype.getContext = getContext;
   }

@@ -14,7 +14,7 @@ The mode button cycles through five modes:
 | **Spectrum** | Seven built-in canvas displays (bars, mirror, radial, oscilloscope, waterfall, VU needles, Lissajous) | Click the picture |
 | **AudioMotion** | audioMotion-analyzer with six curated presets | Click the picture |
 | **Lyrics** | Album art with synced lyrics | — |
-| **VoltViz** | 46 WebGL/WebGPU styles by Sander de Wildt | Previous / next buttons or the style list |
+| **VoltViz** | 53 WebGL and canvas styles by Sander de Wildt | Previous / next buttons or the style list |
 
 ## VoltViz
 
@@ -23,9 +23,15 @@ The mode button cycles through five modes:
   and jumps straight to one. The chosen style is remembered per user in this
   browser (`voltviz_style`, see [localstorage.md](localstorage.md)); if a
   remembered style no longer exists, the first style is used.
-- **WebGPU styles** are listed only when the browser exposes WebGPU
-  (`navigator.gpu`) *and* returns a GPU adapter. Everything else needs WebGL
-  or a plain canvas.
+- **What it needs.** Every style runs on WebGL2 or a plain canvas, so all
+  of them work in Firefox, Safari and on plain `http://` installs. None of them
+  needs WebGPU any more.
+- **Newer 3D scenes** (since VoltViz 0.38): Cymatics Sand Plate, Kintsugi,
+  Caustics Pool, Murmuration, Lamp Theatre, Kinetic Pin-Mirrors and Tesla
+  Coil, plus Liquid Smoke. They are the first entries in the style list. They
+  are the heaviest styles; on a weak GPU, pick a canvas style instead.
+  Psychedelic Skull was removed upstream; a remembered Psychedelic Skull
+  falls back to the first style.
 - **Tempo.** For tracks with an analysed BPM (see [bpm-harmonic.md](bpm-harmonic.md))
   the BPM is handed to VoltViz (`bpm` / `setBpm`) and updated on every track
   change; without one it gets `null`. The styles react to the audio itself
@@ -36,7 +42,10 @@ The mode button cycles through five modes:
 - **When it can't run.** If the module cannot load or the browser/GPU cannot
   create the renderer, a message appears and the visualizer returns to the
   previous mode. A single style that the GPU rejects shows a message and the
-  previous style stays.
+  previous style stays. The WebGL2 scenes (the newer 3D scenes, Pulsar,
+  Oscilloscope, Daybreak, Blob Tracker, Tunnel, Circular and others) instead
+  draw *GPU rendering not available* in the picture when the browser has no
+  WebGL2 or the GPU drops the context; step to a canvas style from there.
 - **Resources.** Switching to another mode or closing the visualizer destroys
   the VoltViz renderer, so no animation or GPU work keeps running in the
   background.

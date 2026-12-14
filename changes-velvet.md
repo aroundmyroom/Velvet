@@ -1,6 +1,6 @@
 ## v0.10.8 (unreleased)
 
-Security updates, and Last.fm scrobbling without Pro
+Security updates, Last.fm without Pro, new VoltViz scenes
 
 ### Security
 
@@ -13,6 +13,26 @@ Security updates, and Last.fm scrobbling without Pro
 - **cross-spawn 7.0.6 → 7.1.2** (critical, Windows only). Spawning a batch
   file on Windows allowed command injection. It is only used by the lint
   tooling (eslint), never by the running server.
+
+### Added
+
+- **Eight new VoltViz scenes.** VoltViz moves from 0.35.1 to 0.39.1:
+  Cymatics Sand Plate, Kintsugi, Caustics Pool, Murmuration, Lamp Theatre,
+  Kinetic Pin-Mirrors, Tesla Coil and Liquid Smoke, at the top of the style
+  list (53 styles, was 46). All eight are VoltViz's own code (MIT).
+- **Every VoltViz style now works without WebGPU.** Pulsar, Oscilloscope,
+  Daybreak and Blob Tracker were rewritten upstream for WebGL2, so Firefox,
+  Safari and plain-`http://` installs get them too. The player no longer
+  checks for a WebGPU adapter.
+
+### Changed
+
+- **VoltViz: rebuilt and lighter scenes.** Upstream rebuilt Tunnel, Circular,
+  Cosmic Particles, Cyber Grid Canvas, Fluid Smoke, Disney Drone Show, Cyber
+  City and Defqon Mainstage as 3D scenes with their own camera shots, made
+  Fractal Orb, Laser Show, Hex Globe, Aurum Leaf and MS Defrag much lighter on
+  the GPU, and made kick detection calmer on steady bass and acoustic music.
+  Psychedelic Skull is gone; anyone who had it picked gets the first style.
 
 ### Fixed
 
