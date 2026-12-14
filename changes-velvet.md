@@ -1,4 +1,4 @@
-## v0.10.8 (unreleased)
+## v0.10.8 (2026-12-14)
 
 Security updates, Last.fm without Pro, new VoltViz scenes
 
@@ -47,8 +47,11 @@ Security updates, Last.fm without Pro, new VoltViz scenes
 
 ### Dependencies
 
-- eslint 10.16.0, eslint-plugin-sonarjs 4.2.3 (development only), ws 8.23.1,
-  sharp 0.35.6, and the Trivy action in CI.
+- axios 1.22.0, @anthropic-ai/sdk 1.20.0, ws 8.23.1, sharp 0.35.6.
+- eslint 10.16.0, eslint-plugin-sonarjs 4.2.3 and globals 17.15.0
+  (development only), and the Trivy action in CI.
+- VoltViz's own bundled libraries: three 0.187.0, d3-array 3.2.5, d3-geo
+  3.1.2, lucide-react 1.90.0.
 - `npm audit` reports 0 vulnerabilities.
 
 ## v0.10.7 (2026-12-03)
