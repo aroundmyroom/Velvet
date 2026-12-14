@@ -9,6 +9,7 @@ import * as config from '../state/config.js';
 import * as db from '../db/manager.js';
 import { isPrivateHost, safeFetch, safeLookup, resolveStreamUrl } from '../util/ssrf-check.js';
 import { resolveChildPath } from '../util/path-security.js';
+import { velvetUserAgent } from '../util/user-agent.js';
 
 const _URL_RE = /^https?:\/\/.+/i;
 const ART_MAX_BYTES = 10 * 1024 * 1024;
@@ -69,7 +70,7 @@ async function _fetchIcyMeta(rawUrl, base = undefined, hops = 0) {
     const req = lib.request(
       { hostname: parsed.hostname, port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
         path: parsed.pathname + parsed.search, method: 'GET', lookup: safeLookup,
-        headers: { 'User-Agent': 'Velvet/5 RadioProxy', 'Icy-MetaData': '1' } },
+        headers: { 'User-Agent': velvetUserAgent('RadioProxy'), 'Icy-MetaData': '1' } },
       res => {
         if ((res.statusCode === 301 || res.statusCode === 302 || res.statusCode === 307) && res.headers.location) {
           res.resume(); clearTimeout(timeout);
@@ -240,7 +241,7 @@ export function setup(velvet) {
       if (isPrivateHost(parsed2.hostname)) { if (!res.headersSent) { res.status(403).end(); } return; }
 
       const lib = parsed2.protocol === 'https:' ? https : http;
-      const upstreamHeaders = { 'User-Agent': 'Velvet/5 RadioProxy', 'Icy-MetaData': '0' };
+      const upstreamHeaders = { 'User-Agent': velvetUserAgent('RadioProxy'), 'Icy-MetaData': '0' };
       if (req.headers['range']) upstreamHeaders['Range'] = req.headers['range'];
 
       const upReq = lib.request(

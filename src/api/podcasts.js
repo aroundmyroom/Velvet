@@ -10,6 +10,7 @@ import * as config from '../state/config.js';
 import * as db from '../db/manager.js';
 import { isPrivateHost, safeFetch } from '../util/ssrf-check.js';
 import { resolvePathWithinRoot } from '../util/path-security.js';
+import { velvetUserAgent } from '../util/user-agent.js';
 
 const ART_MAX_BYTES = 10 * 1024 * 1024;
 const FEED_MAX_BYTES = 20 * 1024 * 1024;
@@ -186,7 +187,7 @@ async function _fetchAndParse(url) {
   const r = await safeFetch(url, {
     timeoutMs: 15_000,
     maxBytes: FEED_MAX_BYTES,
-    headers: { 'User-Agent': 'Velvet/5 PodcastClient', 'Accept': 'application/rss+xml, application/xml, text/xml, */*' }
+    headers: { 'User-Agent': velvetUserAgent('PodcastClient'), 'Accept': 'application/rss+xml, application/xml, text/xml, */*' }
   }).catch(fail);
   if (!r.ok) throw new Error(`Feed returned HTTP ${r.status}`);
   return _parseRss(await r.text().catch(fail));
@@ -442,7 +443,7 @@ async function _fetchEpisodeAudio(audioUrl, urlExt) {
   let dlRes;
   try {
     dlRes = await safeFetch(audioUrl, {
-      timeoutMs: EPISODE_TIMEOUT_MS, maxBytes: EPISODE_MAX_BYTES, headers: { 'User-Agent': 'Velvet/5 PodcastClient' }
+      timeoutMs: EPISODE_TIMEOUT_MS, maxBytes: EPISODE_MAX_BYTES, headers: { 'User-Agent': velvetUserAgent('PodcastClient') }
     });
   } catch {
     return { dlRes: null, ext: urlExt || 'mp3' };

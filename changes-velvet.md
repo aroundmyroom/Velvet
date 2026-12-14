@@ -1,3 +1,15 @@
+## v0.10.10 (2026-12-14)
+
+Velvet name and version in stream requests
+
+### Fixed
+
+- **Radio stations and podcast hosts saw Velvet as "Velvet/5".** Recording or
+  playing a radio stream, and fetching podcast feeds and episodes, sent the
+  old fixed User-Agent `Velvet/5 …`. They now send
+  `Velvet Music Streamer/<version> (RadioRecorder | RadioProxy | PodcastClient; +https://github.com/aroundmyroom/Velvet)`,
+  with the version taken from `package.json`.
+
 ## v0.10.9 (2026-12-14)
 
 Visualizer fix

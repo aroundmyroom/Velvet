@@ -13,6 +13,7 @@ import { resolvePathWithinRoot } from '../util/path-security.js';
 import { dbFilepath } from '../util/db-filepath.js';
 import { canEmbedCover, embedCover } from '../util/ffmpeg-tags.js';
 import { isPrivateHost, safeLookup, resolveStreamUrl } from '../util/ssrf-check.js';
+import { velvetUserAgent } from '../util/user-agent.js';
 
 const MAX_REDIRECTS = 3;
 
@@ -187,7 +188,7 @@ function _attemptStreamConnect(streamUrl, tries, ctx) {
     path:     parsed.pathname + parsed.search,
     method:   'GET',
     lookup:   safeLookup,
-    headers:  { 'User-Agent': 'Velvet/5 RadioRecorder', 'Icy-MetaData': '0' },
+    headers:  { 'User-Agent': velvetUserAgent('RadioRecorder'), 'Icy-MetaData': '0' },
   }, upRes => {
     try {
       _onStreamResponse(upRes);
