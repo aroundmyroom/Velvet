@@ -51,9 +51,10 @@ describe('artist rebuild worker with a children-only root', () => {
         excludeFilepathPrefixes: [],
       },
     });
+    const exited = new Promise(r => worker.once('exit', r));
     const msg = await new Promise((resolve, reject) => { worker.once('message', resolve); worker.once('error', reject); });
     assert.equal(msg.error, undefined);
-    await new Promise(r => worker.once('exit', r));
+    await exited;
     const db = new DatabaseSync(path.join(dir, 'velvet.sqlite'));
     const names = db.prepare('SELECT artist_clean FROM artists_normalized ORDER BY artist_clean').all().map(r => r.artist_clean);
     db.close();

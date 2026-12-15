@@ -540,6 +540,11 @@ Planned. As built only the album-art service-worker cache and a `localStorage` w
 | No push notifications for PWA on iOS < 16.4 | Out of scope for v1; Apple added Web Push for PWAs in iOS 16.4 |
 | No persistent storage without user grant | Call `navigator.storage.persist()` on first install; show prompt if denied |
 | IndexedDB quota varies | Limit queue cache to 2,000 items; artwork stays in SW cache with LRU eviction |
+| Safari enlarges text in landscape | `-webkit-text-size-adjust: 100%` on `html, body` keeps the type size fixed |
+| Notch / Dynamic Island in landscape | The shell, bottom nav, mini player and Now Playing pad with `env(safe-area-inset-left/right)` |
+| `100vh` is taller than the visible area | `100svh` is declared after the `100vh` fallback so it wins where supported |
+| Short screens (iPhone SE) | The Now Playing cover scales to the free height (`container-type: size` + `100cqh`); titles are clamped to two lines |
+| Landscape phones | Now Playing switches to two columns: cover left, title and controls right |
 
 ---
 

@@ -1,3 +1,31 @@
+## v0.10.11 (2026-12-15)
+
+Phone app fixes for iOS
+
+### Fixed
+
+- **Text and covers were cut off in the phone app on iPhone** (issue #144).
+  - The home-screen shelves scrolled their first cover flush against the left
+    edge, cutting off its title. They now keep the page margin, and the titles
+    are as wide as the covers.
+  - On short screens such as the iPhone SE, the Now Playing cover kept its full
+    size and slid over the song title. The cover now shrinks to the space left,
+    and long titles stop after two lines.
+  - In landscape the Now Playing cover disappeared and the shuffle and repeat
+    buttons fell off the screen. Landscape now shows the cover on the left and
+    the title and controls on the right.
+  - In landscape, Safari enlarged the text, and content slid under the notch or
+    Dynamic Island. The text size is now fixed, and the app keeps clear of the
+    notch on both sides.
+  - The library filter pills on the search screen were cut off at the right
+    edge of the search field. They now scroll across the full width.
+  - The sign-in screen used the tall `100vh` height on iOS, so it could need
+    scrolling. It now uses the visible screen height.
+- **A test could hang the whole test run.** The artist-rebuild worker test
+  listened for the worker's exit only after its message arrived, so a worker
+  that exited first left the test waiting for ever. The exit listener is now
+  attached before the worker starts its work.
+
 ## v0.10.10 (2026-12-14)
 
 Velvet name and version in stream requests
