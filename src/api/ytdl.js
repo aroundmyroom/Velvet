@@ -155,11 +155,18 @@ async function _ytdlpInfo(url, ytdlp, ffmpegDir) {
   });
 }
 
+// With `video`, yt-dlp fetches video + audio, keeps the merged file (-k) and
+// extracts the audio from it, so one download yields both. H.264/AAC up to
+// 1080p is preferred because every browser and TV plays it.
+const VIDEO_ARGS = ['-f', 'bv*+ba/b', '-S', 'vcodec:h264,res:1080,acodec:aac', '--merge-output-format', 'mp4', '-k'];
+const VIDEO_EXTS = ['mp4', 'mkv', 'webm', 'mov'];
+
 // Download audio + thumbnail via yt-dlp into tmpDir using 'track' as the base name.
-// Produces: tmpDir/track.<ext>  and  tmpDir/track.jpg
-async function _ytdlpDownload(url, tmpDir, format, ffmpegDir, ytdlp) {
+// Produces: tmpDir/track.<ext>  and  tmpDir/track.jpg  (+ tmpDir/track.mp4 with `video`)
+async function _ytdlpDownload(url, tmpDir, format, ffmpegDir, ytdlp, video) {
   return new Promise((resolve, reject) => {
     const proc = spawn(ytdlp, [
+      ...(video ? VIDEO_ARGS : []),
       '-x', '--audio-format', format,
       '--write-thumbnail', '--convert-thumbnails', 'jpg',
       '--no-playlist', '--no-warnings', '--quiet', '--no-part',
@@ -223,9 +230,18 @@ function _cleanTracker() {
   }
 }
 
+async function _findVideo(tmpDir) {
+  for (const ext of VIDEO_EXTS) {
+    const f = path.join(tmpDir, `track.${ext}`);
+    if (await fsp.access(f).then(() => true, () => false)) return { file: f, ext };
+  }
+  return null;
+}
+
 async function _runDownloadJob(jobId, value, recFolder) {
   const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'velvet-ytdl-'));
   let finalFile;
+  let videoFile;
   try {
     const safePart = (s) => (s || '').replaceAll(/[/\\?%*:|"<>]/g, '_').trim();
     const safeTitle  = safePart(value.title)  || 'track';
@@ -242,7 +258,7 @@ async function _runDownloadJob(jobId, value, recFolder) {
     const ytdlp     = await _ytdlpBin();
     const ffmpegDir = _ffmpegDir();
 
-    await _ytdlpDownload(value.url, tmpDir, ext, ffmpegDir, ytdlp);
+    await _ytdlpDownload(value.url, tmpDir, ext, ffmpegDir, ytdlp, value.video);
 
     const hasThumb = await fsp.access(tmpThumb).then(() => true).catch(() => false);
     await _ffmpegTag(tmpFile, finalFile, {
@@ -250,10 +266,24 @@ async function _runDownloadJob(jobId, value, recFolder) {
       thumbFile: hasThumb ? tmpThumb : null,
     });
 
+    let video = {};
+    if (value.video) {
+      const found = await _findVideo(tmpDir);
+      if (found) {
+        // Same base name as the audio file; copy, not rename: tmp and the music folder are often different filesystems
+        videoFile = await _resolveNonColliding(recFolder.root, path.basename(finalFile, `.${ext}`), found.ext);
+        await fsp.copyFile(found.file, videoFile);
+        video = { videoFilePath: path.basename(videoFile) };
+      } else {
+        video = { videoMissing: true };
+      }
+    }
+
     downloadTracker.set(jobId, {
       ...downloadTracker.get(jobId),
       status: 'done', filePath: path.basename(finalFile), vpath: recFolder.vpath,
       filepath: dbFilepath(recFolder.vpath, path.basename(finalFile)), finished: Date.now(),
+      ...video,
     });
   } catch (err) {
     downloadTracker.set(jobId, {
@@ -261,6 +291,7 @@ async function _runDownloadJob(jobId, value, recFolder) {
       status: 'error', error: err.message || 'Download failed', finished: Date.now(),
     });
     if (finalFile) await fsp.unlink(finalFile).catch(() => {});
+    if (videoFile) await fsp.unlink(videoFile).catch(() => {});
   } finally {
     fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     _cleanTracker();
@@ -315,7 +346,7 @@ export function setup(velvet) {
   });
 
   // ── POST /api/v1/ytdl/ ────────────────────────────────────────────────────
-  // Body: { url, outputCodec, metadata: { title, artist, album, year } }
+  // Body: { url, outputCodec, video, metadata: { title, artist, album, year } }
   // Matches upstream Velvet API shape. Returns { jobId } immediately;
   // poll GET /api/v1/ytdl/downloads for completion.
   velvet.post('/api/v1/ytdl/', async (req, res) => {
@@ -328,6 +359,7 @@ export function setup(velvet) {
     const schema = Joi.object({
       url:         Joi.string().required(),
       outputCodec: Joi.string().valid('opus', 'mp3', 'm4a', 'ogg').default('opus'),
+      video:       Joi.boolean().default(false),
       metadata: Joi.object({
         title:  Joi.string().max(200).allow('').optional(),
         artist: Joi.string().max(200).allow('').optional(),

@@ -1,3 +1,21 @@
+## v0.10.12 (2026-12-17)
+
+Keep the video of a download
+
+### Added
+
+- **The downloader can keep the video as well.** The download form has a new
+  **Also save the video** switch, off by default; off, downloads work exactly
+  as before. On, Velvet also saves the video next to the audio file, with the
+  same name (for example `Artist - Title.opus` and `Artist - Title.mp4`). This
+  works for every site yt-dlp supports, such as SVT Play. The video is H.264
+  with AAC audio, up to 1080p, so browsers and TVs play it. Video and audio
+  come from one download. Velvet itself still plays only the audio; the video
+  is a file on disk. Because a concert video can be several gigabytes, the
+  player now waits up to 3 hours for a video download, instead of 10 minutes.
+  `POST /api/v1/ytdl/` takes a new `video` field, and a finished job reports
+  `videoFilePath`, or `videoMissing` when the source had no video.
+
 ## v0.10.11 (2026-12-15)
 
 Phone app fixes for iOS

@@ -42,6 +42,16 @@ Create a dedicated folder for YouTube downloads in **Admin → Directories**:
 
 yt-dlp extracts the audio in the chosen format (`-x --audio-format`); the tagging step afterwards copies the audio without re-encoding.
 
+## Also saving the video
+
+The download form has an **Also save the video** switch, off by default. Off, only the audio is downloaded, as before. On, Velvet also keeps the video as a file next to the audio file, with the same name (`Artist - Title.opus` + `Artist - Title.mp4`). This works for every site yt-dlp supports, for example SVT Play.
+
+- yt-dlp downloads the video and audio once, merges them into an MP4 and extracts the audio file from it (`-f "bv*+ba/b" -S vcodec:h264,res:1080,acodec:aac --merge-output-format mp4 -x -k`). H.264 + AAC up to 1080p is preferred because browsers and TVs play it; a source without H.264 can give an `.mkv` or `.webm` file.
+- In this mode the audio file comes from the same audio track as the video. On YouTube that is usually AAC instead of the separate Opus stream, so an Opus download is converted from AAC.
+- Velvet does not play or index the video: it is a file on disk, next to the audio, that you can open with any video player.
+- Videos are large: a 1.5-hour concert in 1080p is around 2.5 GB. The video is first written to the server's temp folder, then copied into the folder. The player waits up to 3 hours for a video download, instead of 10 minutes.
+- When the source has no video, only the audio is saved, and the status says so.
+
 Filenames are saved as `Artist - Title.opus` (or `Title.opus` if no artist), max 200 characters, with `/ \ ? % * : | " < >` replaced by `_`. An existing file is never overwritten — `_1`, `_2`, … is appended.
 
 ## API
@@ -49,7 +59,7 @@ Filenames are saved as `Artist - Title.opus` (or `Title.opus` if no artist), max
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/ytdl/metadata?url=` | Preview: `{ title, artist, album: '', year, thumbnail }` |
-| `POST` | `/api/v1/ytdl/` | `{ url, outputCodec: opus\|mp3\|m4a\|ogg, metadata: { title, artist, album, year } }` → `{ jobId }` |
+| `POST` | `/api/v1/ytdl/` | `{ url, outputCodec: opus\|mp3\|m4a\|ogg, video?: boolean, metadata: { title, artist, album, year } }` → `{ jobId }` |
 | `GET` | `/api/v1/ytdl/downloads` | The caller's running and recent jobs (admins see every user's; finished jobs are kept 10 minutes), keyed by job id |
 
 Only `http`/`https` URLs are accepted, and a URL whose host resolves to a private or loopback address is refused (`400`, "That URL is not allowed").

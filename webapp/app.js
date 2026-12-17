@@ -1,5 +1,5 @@
 'use strict';
-const VELVET_VERSION = '0.10.11';
+const VELVET_VERSION = '0.10.12';
 // ── SERVER IDENTITY GUARD ────────────────────────────────────────────────────
 // Detects when this browser's localStorage belongs to a different Velvet
 // instance (fresh install, IP change, reverse-proxy swap, second server).
@@ -18137,6 +18137,17 @@ function viewYoutube() {
             </select>
           </div>
 
+          <div class="playback-row" style="margin-bottom:.6rem;">
+            <div class="playback-row-label">
+              <div class="playback-row-name">${t('player.ytdl.labelVideo')}</div>
+              <div class="playback-row-hint">${t('player.ytdl.videoHint')}</div>
+            </div>
+            <label class="toggle-sw">
+              <input type="checkbox" id="yt-video">
+              <span class="toggle-sw-track"><span class="toggle-sw-thumb"></span></span>
+            </label>
+          </div>
+
           <div style="display:flex;justify-content:flex-end;gap:.6rem;align-items:center;padding:0 18px;">
             <span id="yt-status" style="flex:1;font-size:.83rem;color:var(--t2);"></span>
             <button id="yt-dl-btn" class="btn-sm btn-primary">${t('player.ytdl.btnDownload')}</button>
@@ -18186,9 +18197,9 @@ function viewYoutube() {
       : localStorage.removeItem(_uKey('ytdl_format'));
   });
 
-  // Poll until a ytdl job reaches 'done' or 'error' (max 10 min)
-  async function _pollYtdlJob(jobId) {
-    const deadline = Date.now() + 10 * 60 * 1000;
+  // Poll until a ytdl job reaches 'done' or 'error' (max 10 min; 3 h with video, a concert is gigabytes)
+  async function _pollYtdlJob(jobId, video) {
+    const deadline = Date.now() + (video ? 180 : 10) * 60 * 1000;
     while (Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 2000));
       const jobs = await api('GET', 'api/v1/ytdl/downloads');
@@ -18206,6 +18217,7 @@ function viewYoutube() {
     const title  = document.getElementById('yt-title').value.trim();
     const artist = document.getElementById('yt-artist').value.trim();
     const album  = document.getElementById('yt-album').value.trim();
+    const video  = document.getElementById('yt-video').checked;
     dlBtn.disabled = true;
     dlBtn.textContent = t('player.ytdl.btnDownloading');
     statusEl.textContent = t('player.ytdl.downloadingStatus');
@@ -18213,11 +18225,15 @@ function viewYoutube() {
       const { jobId } = await api('POST', 'api/v1/ytdl/', {
         url,
         outputCodec: document.getElementById('yt-format').value,
+        video,
         metadata: { title, artist, album },
       });
-      const job = await _pollYtdlJob(jobId);
+      const job = await _pollYtdlJob(jobId, video);
+      const videoLine = job.videoFilePath
+        ? `<br><span style="color:var(--primary);">${t('player.ytdl.savedVideoStatus', { path: esc(job.videoFilePath) })}</span>`
+        : job.videoMissing ? `<br><span style="color:var(--t2);">${t('player.ytdl.videoMissing')}</span>` : '';
       statusEl.innerHTML =
-        `<span style="color:var(--primary);">${t('player.ytdl.savedStatus', { path: esc(job.filePath) })}</span>`;
+        `<span style="color:var(--primary);">${t('player.ytdl.savedStatus', { path: esc(job.filePath) })}</span>${videoLine}`;
       toast(t('player.toast.ytDownloadComplete'));
 
       // Build a minimal song object and show inline play controls

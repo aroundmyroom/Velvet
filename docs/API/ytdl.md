@@ -47,6 +47,7 @@ Start an async download. Returns a `jobId` immediately; the download runs in the
 {
   "url": "https://www.youtube.com/watch?v=XXXX",
   "outputCodec": "opus",
+  "video": false,
   "metadata": {
     "title": "Song Title",
     "artist": "Artist Name",
@@ -60,6 +61,7 @@ Start an async download. Returns a `jobId` immediately; the download runs in the
 |---|---|---|---|
 | `url` | string | Yes | YouTube video URL (http/https only) |
 | `outputCodec` | `"opus"` \| `"mp3"` \| `"m4a"` \| `"ogg"` | No | Output format — defaults to `opus` |
+| `video` | boolean | No | Also keep the video as a file next to the audio — defaults to `false`. yt-dlp prefers H.264 video and AAC audio, up to 1080p, merged into MP4 (a source without H.264 can give `.mkv`/`.webm`). The audio file is extracted from the same download |
 | `metadata.title` | string | No | Title tag (max 200 chars) |
 | `metadata.artist` | string | No | Artist tag (max 200 chars) |
 | `metadata.album` | string | No | Album tag (max 200 chars) |
@@ -119,10 +121,10 @@ Response is keyed by `jobId`. Possible `status` values:
 | Status | Meaning |
 |---|---|
 | `running` | Download in progress |
-| `done` | Completed — `filePath` (file name), `vpath` and `filepath` (the DB/player path) are set |
+| `done` | Completed — `filePath` (file name), `vpath` and `filepath` (the DB/player path) are set. With `video`, also `videoFilePath` (the video's file name), or `videoMissing: true` when the source had no video |
 | `error` | Failed — `error` field contains the error message |
 
-The client should poll every 2 seconds until `status` is `done` or `error`. Maximum recommended poll duration is 10 minutes before treating a job as timed out.
+The client should poll every 2 seconds until `status` is `done` or `error`. Maximum recommended poll duration is 10 minutes before treating a job as timed out, or 3 hours for a `video` download.
 
 ---
 

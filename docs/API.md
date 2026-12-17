@@ -550,8 +550,8 @@ small local window for instant boot, then lazy-loads the rest from here.
 | Method | Endpoint | Body / Params | Description |
 |---|---|---|---|
 | `GET` | `/api/v1/ytdl/metadata` | `?url=` | Fetch video metadata — returns `{ title, artist, album, year, thumbnail }`. |
-| `POST` | `/api/v1/ytdl/` | `{ url, outputCodec?, metadata? }` | Start async download. Returns `{ jobId, message }` immediately. |
-| `GET` | `/api/v1/ytdl/downloads` | — | Poll job status. Returns the caller's own jobs (admins: every user's) keyed by `jobId` → `{ status, url, title, started, user, finished?, filePath?, vpath?, filepath?, error? }` (`filepath` = DB path to play from). |
+| `POST` | `/api/v1/ytdl/` | `{ url, outputCodec?, video?, metadata? }` | Start async download. Returns `{ jobId, message }` immediately. |
+| `GET` | `/api/v1/ytdl/downloads` | — | Poll job status. Returns the caller's own jobs (admins: every user's) keyed by `jobId` → `{ status, url, title, started, user, finished?, filePath?, vpath?, filepath?, videoFilePath?, videoMissing?, error? }` (`filepath` = DB path to play from). |
 
 ---
 
