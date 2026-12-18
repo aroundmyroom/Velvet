@@ -9,6 +9,7 @@ import { buildRadio, songFromRow, keywordBlocked } from './radio.js';
 import { batchCandidatePool } from './pool.js';
 import { ARTIST_COOLDOWN } from './scoring.js';
 import { rootVpathOf } from '../util/vpath.js';
+import { skipProfileFor, applySkipLearning, skipPenalty, learningEnabled } from './skip-learning.js';
 
 // The library-wide pool (no similar-artist list) is drawn from one random
 // sample per request instead of loading the whole library for every pick.
@@ -21,6 +22,16 @@ const CHAIN_LOOKUP_BUDGET_MS = 600;
 
 function ignoreKey(a) {
   return String(a || '').toLowerCase().replaceAll('.', '');
+}
+
+// The user's skip profile, or null when they turned learning off. A room passes its own player's switch.
+function skipsFor(username, prefs, own) {
+  const on = typeof own === 'boolean' ? own : learningEnabled(prefs);
+  return on ? skipProfileFor(username) : null;
+}
+
+function learnedSong(song, skips) {
+  return skips ? { ...song, skipPenalty: skipPenalty(song, skips) } : song;
 }
 
 function userPrefs(username) {
@@ -155,12 +166,14 @@ export async function radioForUser({ seedRow, count, username, vpaths }) {
   const prefs = userPrefs(username);
   const minRating = Number.parseInt(prefs.dj_min_rating || '0', 10) || undefined;
   const scope = { ...nonMusicScope(vpaths), minRating };
-  const toSong = row => songFromRow(row, families);
+  const skips = skipsFor(username, prefs);
+  const toSong = row => learnedSong(songFromRow(row, families), skips);
   const seed = toSong(seedRow);
+  const rowSource = createRowSource(vpaths, username, scope);
   const { songs, trace } = await buildRadio({
     seed,
     count,
-    fetchRows: createRowSource(vpaths, username, scope),
+    fetchRows: opts => applySkipLearning(rowSource(opts), skips),
     similarFor: createSimilarSource(vpaths),
     scope,
     settings: { filterWords: filterWords(prefs) },
@@ -200,9 +213,10 @@ function pickScope(vpaths, own) {
 async function pickNext({ seedRow, seedIsDj, historyRows = [], username, vpaths, settings = {}, state = null, label }) {
   const t0 = Date.now();
   const families = genreFamilyResolver();
-  const toSong = row => songFromRow(row, families);
+  const skips = skipsFor(username, userPrefs(username), settings.learnSkips);
+  const toSong = row => learnedSong(songFromRow(row, families), skips);
   const scope = pickScope(vpaths, settings.scope || {});
-  const fetchRows = opts => db.getAllFilesWithMetadata(vpaths, username, opts);
+  const fetchRows = opts => applySkipLearning(db.getAllFilesWithMetadata(vpaths, username, opts), skips);
   const { songs, trace, state: next } = await buildRadio({
     seed: toSong(seedRow),
     count: 1,
@@ -244,7 +258,8 @@ function recentArtists(rows) {
 
 function randomPick({ historyRows, username, vpaths, settings }) {
   const scope = pickScope(vpaths, settings.scope);
-  const fetchRows = opts => db.getAllFilesWithMetadata(vpaths, username, opts);
+  const skips = skipsFor(username, userPrefs(username));
+  const fetchRows = opts => applySkipLearning(db.getAllFilesWithMetadata(vpaths, username, opts), skips);
   const cooldown = recentArtists(historyRows).slice(-ARTIST_COOLDOWN);
   const pool = (cooldown.length && batchCandidatePool(fetchRows, { ...scope, ignoreArtists: cooldown })) || batchCandidatePool(fetchRows, scope);
   if (!pool) return null;

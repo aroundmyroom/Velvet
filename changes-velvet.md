@@ -1,3 +1,38 @@
+## v0.10.13 (2026-12-18)
+
+Auto-DJ learns from skips, live streams in the downloader
+
+### Added
+
+- **Auto-DJ learns from skips.** When you skip an Auto-DJ pick early (within
+  30 seconds, or 30 % of a long track), Auto-DJ plays fewer songs like it: the
+  same song, the same artist or the same genre. It weighs skips against the
+  Auto-DJ picks you did listen to, so an artist you often play is not punished
+  for one skip, and recent skips count more than old ones. A song you skip
+  twice within 30 days is left out. The new **Learn from skips** switch in the
+  Auto-DJ settings is on by default; under it you see what Auto-DJ learned,
+  with a forget button per artist, genre or song and a button to forget
+  everything. It works in the web player, in Velvet Rooms, in the TV app and
+  Server Remote, and for Subsonic radio. Only songs Auto-DJ picked itself
+  count, so skipping your own queued songs teaches it nothing. Skips made
+  with Auto-DJ on in the last 90 days count from the first start (the plays
+  table gets a `dj_pick` column, filled once for existing Auto-DJ plays). New
+  endpoints:
+  `GET /api/v1/autodj/learned`, `POST /api/v1/autodj/learned/forget` and
+  `POST /api/v1/autodj/learned/reset`.
+- **Recording live streams in the downloader.** When a link is a stream that
+  is live right now, the downloader shows a **Live** badge and asks how many
+  hours to record (0.25 to 12). Velvet records for at most that long, then
+  saves the audio (and the video, when that switch is on) like any download.
+  Without a limit a live stream is refused, so a download can no longer run
+  forever. `POST /api/v1/ytdl/` takes `maxHours`; the preview reports `isLive`.
+- **Choose the download folder.** With more than one YouTube or recordings
+  folder, the downloader shows a **Save to** list (`vpath` in the API, folders
+  from the new `GET /api/v1/ytdl/folders`).
+- **The downloader asks before downloading a song twice.** When
+  `Artist - Title` is already in the folder, it asks whether to download it
+  again as a copy instead of silently saving `_1`.
+
 ## v0.10.12 (2026-12-17)
 
 Keep the video of a download

@@ -15,6 +15,7 @@
 
 import Joi from 'joi';
 import { formatAutoDjPick } from '../util/autodj-log.js';
+import { invalidateSkipProfile } from '../autodj/skip-learning.js';
 import * as vpath from '../util/vpath.js';
 import * as db from '../db/manager.js';
 import { joiValidate } from '../util/validation.js';
@@ -45,7 +46,7 @@ function resolveFileRow(filePath, user) {
 // ── play events (the web player's routes below, and Velvet Rooms) ───────────
 // user: { ...config.program.users[name], username }.
 
-export async function playStart(user, { filePath, sessionId, source, dj, notEventId }) {
+export async function playStart(user, { filePath, sessionId, source, dj, djPick = false, notEventId }) {
   let fileRow = resolveFileRow(filePath, user);
   if (!fileRow) {
     try {
@@ -76,6 +77,7 @@ export async function playStart(user, { filePath, sessionId, source, dj, notEven
     duration_ms: durationMs,
     source,
     session_id:  sessionId,
+    dj_pick:     source === 'autodj' && (djPick || !!dj),
   });
 
   db.upsertListeningSession({
@@ -101,6 +103,7 @@ export function playPause(user, { eventId }) {
 
 export function playSkip(user, { eventId, playedMs }) {
   db.updatePlayEvent(eventId, user.username, { ended_at: Date.now(), played_ms: playedMs, completed: false, skipped: true });
+  invalidateSkipProfile(user.username);
 }
 
 // Tab close / explicit stop: no skip flag; completed when it got far enough.

@@ -41,12 +41,21 @@ const CHECKSUMS_URL = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/l
 
 let _initPromise = null;
 let _updateTimer = null;
+let _useBundled = false;
 
 // ── Path helpers ─────────────────────────────────────────────────────────────
 
 // Returns the configured ffmpeg directory, falling back to the bundled dir.
 export function getFfmpegDir() {
+  if (_useBundled) return BUNDLED_FFMPEG_DIR;
   return config.program.transcode?.ffmpegDirectory || BUNDLED_FFMPEG_DIR;
+}
+
+// Velvet only installs into or updates its own folder, or one it installed into before
+// (it carries our checksum marker) — never an admin's system ffmpeg.
+function _isManaged(dir) {
+  if (path.resolve(dir) === path.resolve(BUNDLED_FFMPEG_DIR)) return Promise.resolve(true);
+  return fsp.access(path.join(dir, '.ffmpeg-checksum')).then(() => true, () => false);
 }
 
 // Full path to the ffmpeg executable.
@@ -175,9 +184,11 @@ const MIN_FFMPEG_MAJOR = 6;
 
 function getFfmpegVersion(binPath) {
   return new Promise(resolve => {
-    const p = spawn(binPath, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let p;
+    try { p = spawn(binPath, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return resolve({ major: 0, versionLine: '' }); }
+    p.on('error', () => resolve({ major: 0, versionLine: '' }));
     let o = '';
-    p.stdout.on('data', d => { o += d; });
+    p.stdout?.on('data', d => { o += d; });
     p.on('close', () => {
       const line = o.split('\n')[0] || '';
       const stableMatch = /ffmpeg version (\d+)/.exec(line);
@@ -186,7 +197,6 @@ function getFfmpegVersion(binPath) {
       if (/ffmpeg version N-\d+/.test(line)) return resolve({ major: 99, versionLine: line });
       resolve({ major: 0, versionLine: line });
     });
-    p.on('error', () => resolve({ major: 0, versionLine: '' }));
   });
 }
 
@@ -277,35 +287,30 @@ async function downloadAndInstall() {
  * Downloads on first call if missing or outdated (major version < MIN_FFMPEG_MAJOR).
  * Safe to call multiple times — deduplicates via cached promise.
  */
+async function _probeInstalled() {
+  const exists = f => fsp.access(f).then(() => true, () => false);
+  if (!(await exists(ffmpegBin())) || !(await exists(ffprobeBin()))) return { ok: false, present: false, major: 0, versionLine: '' };
+  const { major, versionLine } = await getFfmpegVersion(ffmpegBin());
+  return { ok: major >= MIN_FFMPEG_MAJOR, present: true, major, versionLine };
+}
+
 export async function ensureFfmpeg() {
   if (_initPromise) return _initPromise;
 
   _initPromise = (async () => {
-    const bin   = ffmpegBin();
-    const probe = ffprobeBin();
-
-    let binPresent   = false;
-    let probePresent = false;
-    try { await fsp.access(bin);   binPresent   = true; } catch (e) {
-      // ENOENT is expected on first boot before auto-download completes.
-      if (e?.code !== 'ENOENT') console.debug('[velvet]', e?.message ?? e);
+    let st = await _probeInstalled();
+    if (!st.ok && !(await _isManaged(getFfmpegDir()))) {
+      winston.warn(`[ffmpeg-bootstrap] ${getFfmpegDir()} has no usable ffmpeg v${MIN_FFMPEG_MAJOR}+ and was not installed by Velvet — leaving it alone, using ${BUNDLED_FFMPEG_DIR}`);
+      _useBundled = true;
+      st = await _probeInstalled();
     }
-    try { await fsp.access(probe); probePresent = true; } catch (e) {
-      // ENOENT is expected on first boot before auto-download completes.
-      if (e?.code !== 'ENOENT') console.debug('[velvet]', e?.message ?? e);
+    if (st.ok) {
+      winston.info(`[ffmpeg-bootstrap] ${st.versionLine || 'ffmpeg v' + st.major + ' found'}`);
+      _scheduleDailyUpdateCheck();
+      return getFfmpegDir();
     }
-
-    if (binPresent && probePresent) {
-      const { major, versionLine } = await getFfmpegVersion(bin);
-      if (major >= MIN_FFMPEG_MAJOR) {
-        winston.info(`[ffmpeg-bootstrap] ${versionLine || 'ffmpeg v' + major + ' found'}`);
-        // Schedule daily update check for BtbN platforms
-        _scheduleDailyUpdateCheck();
-        return getFfmpegDir();
-      }
-      winston.warn(
-        `[ffmpeg-bootstrap] ffmpeg v${major || '?'} is outdated (need v${MIN_FFMPEG_MAJOR}+), updating…`
-      );
+    if (st.present) {
+      winston.warn(`[ffmpeg-bootstrap] ffmpeg v${st.major || '?'} is outdated (need v${MIN_FFMPEG_MAJOR}+), updating…`);
     }
 
     await downloadAndInstall();
@@ -329,7 +334,7 @@ function _scheduleDailyUpdateCheck() {
 
 async function _checkForUpdate() {
   const asset = btbnAsset();
-  if (!asset) return;
+  if (!asset || !(await _isManaged(getFfmpegDir()))) return;
 
   const expected = await fetchExpectedChecksum(asset);
   if (!expected) return;

@@ -294,6 +294,10 @@ export function getAlbumTracks(vpaths, username, key, opts) { return backend.get
 export function getArtistNames() { return backend.getArtistNames(); }
 // Wrapped / Play Events
 export function insertPlayEvent(e) { return backend.insertPlayEvent(e); }
+export function getAutoDjPickEvents(userId, sinceMs) { return backend.getAutoDjPickEvents(userId, sinceMs); }
+export function getAutoDjForgets(userId) { return backend.getAutoDjForgets(userId); }
+export function setAutoDjForget(userId, kind, key, at) { return backend.setAutoDjForget(userId, kind, key, at); }
+export function clearAutoDjForgets(userId) { return backend.clearAutoDjForgets(userId); }
 export function recordPlaybackStart(e) { return backend.recordPlaybackStart(e); }
 export function findRecentPlayEvent(userId, fileHash, windowMs) { return backend.findRecentPlayEvent(userId, fileHash, windowMs); }
 export function getPlayEventById(id, userId) { return backend.getPlayEventById(id, userId); }

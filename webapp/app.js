@@ -1,5 +1,5 @@
 'use strict';
-const VELVET_VERSION = '0.10.12';
+const VELVET_VERSION = '0.10.13';
 // ── SERVER IDENTITY GUARD ────────────────────────────────────────────────────
 // Detects when this browser's localStorage belongs to a different Velvet
 // instance (fresh install, IP change, reverse-proxy swap, second server).
@@ -162,6 +162,7 @@ const S = {
   // Auto-DJ: similar-artists mode
   djSimilar: localStorage.getItem('ms2_dj_similar_' + _u) === '1',
   djDice:    localStorage.getItem('ms2_dj_dice_'    + _u) === '1',  // default OFF
+  djLearnSkips: localStorage.getItem('ms2_dj_learn_skips_' + _u) !== '0',  // default ON; stored as '0' when off
   djArtistHistory: (JSON.parse(localStorage.getItem('ms2_dj_artist_history_' + _u) || 'null') || []).slice(-500),  // rolling list of last N distinct artists
   // Auto-DJ keyword filter — default OFF; words stored as JSON array
   djFilterEnabled: localStorage.getItem('ms2_dj_filter_on_' + _u) === '1',
@@ -1536,6 +1537,7 @@ function norm(s) {
     disk:         m.disk     || null,
     genre:        m.genre    || null,
     genreFamily:  m['genre-family'] || null,
+    skipPenalty:  m['skip-penalty'] || 0,
     replaygain: m['replaygain-track'] != null ? m['replaygain-track'] : (m['replaygain-track-db'] != null ? m['replaygain-track-db'] : null),
     'album-art':  m['album-art'] || null,
     rating:       m.rating   || null,
@@ -2595,6 +2597,9 @@ function _djScoreSong(song) {
                  : aidx >= recent.length - 10 ? 0.4   // 6–10 songs ago
                  : 0.7);                              // 11–15 songs ago
 
+  // ── Learned from skips (server-computed 0..1, see src/autodj/skip-learning.js) ─
+  score -= 0.15 * (song.skipPenalty || 0);
+
   return score;
 }
 
@@ -2722,6 +2727,7 @@ async function _djFetchBatch(escapeOpts = {}) {
     ignoreList:    S.djIgnore,
     artists:       artistFilter,
     ignoreArtists: _djCooldownList(),
+    learnSkips:    S.djLearnSkips,
     returnAll:     true,
   });
 }
@@ -2734,6 +2740,7 @@ async function _djRoomSettings() {
   return {
     scope: _djScopeBody(),
     similar: !!S.djSimilar,
+    learnSkips: S.djLearnSkips,
     bpmContinuity: !!S.djBpmContinuity,
     bpmBase: S.djBpmBase ?? null,
     bpmTolerance: S.djBpmTolerance,
@@ -13461,6 +13468,42 @@ function renderTagWorkshop(dbFiles, dirs, curPath) {
 
 
 // ── AUTO-DJ VIEW ──────────────────────────────────────────────
+// What Auto-DJ learned from skips, with a forget button per item and a reset for everything
+async function _renderDjLearned() {
+  const box = document.getElementById('dj-learned');
+  if (!box) return;
+  let d;
+  try { d = await api('GET', 'api/v1/autodj/learned'); } catch { box.innerHTML = ''; return; }
+  if (!document.body.contains(box)) return;
+  const group = (kind, title, items) => items.length ? `
+    <div class="dj-learned-group">
+      <div class="dj-learned-title">${title}</div>
+      <div class="dj-filter-tags">${items.map(i => `<span class="dj-filter-tag${i.excluded ? ' dj-learned-excluded' : ''}" title="${esc(t('player.autodj.learnedSkips', { count: i.skips }))}">${esc(i.label)}<button class="dj-filter-tag-rm dj-learned-rm" data-kind="${kind}" data-key="${esc(i.key)}" title="${t('player.autodj.learnedForget')}">×</button></span>`).join('')}</div>
+    </div>` : '';
+  const empty = !d.artists.length && !d.genres.length && !d.songs.length;
+  box.innerHTML = empty
+    ? `<div class="autodj-opt-hint">${t('player.autodj.learnedEmpty')}</div>`
+    : group('artist', t('player.autodj.learnedArtists'), d.artists)
+      + group('genre', t('player.autodj.learnedGenres'), d.genres)
+      + group('song', t('player.autodj.learnedSongs'), d.songs)
+      + `<button class="btn-sm" id="dj-learned-reset">${t('player.autodj.learnedReset')}</button>`;
+  box.querySelectorAll('.dj-learned-rm').forEach(btn => btn.addEventListener('click', async () => {
+    try {
+      await api('POST', 'api/v1/autodj/learned/forget', { kind: btn.dataset.kind, key: btn.dataset.key });
+      _renderDjLearned();
+    } catch (e) { toast(e.message); }
+  }));
+  document.getElementById('dj-learned-reset')?.addEventListener('click', () => {
+    showConfirmModal(t('player.autodj.learnedReset'), t('player.autodj.learnedResetConfirm'), async () => {
+      try {
+        await api('POST', 'api/v1/autodj/learned/reset', {});
+        toast(t('player.toast.learnedReset'));
+        _renderDjLearned();
+      } catch (e) { toast(e.message); }
+    });
+  });
+}
+
 async function viewAutoDJ() {
   setTitle(t('player.title.autoDj')); setBack(null); setNavActive('autodj'); S.view = 'autodj';
   S.curSongs = [];
@@ -13522,6 +13565,19 @@ async function viewAutoDJ() {
             <input type="checkbox" id="dj-similar" ${S.djSimilar && S.similarArtists ? 'checked' : ''} ${S.similarArtists ? '' : 'disabled'}>
             <span class="toggle-sw-track"><span class="toggle-sw-thumb"></span></span>
           </label>
+        </div>
+        <div class="autodj-opt-row autodj-opt-col">
+          <div class="autodj-filter-header">
+            <div>
+              <div class="autodj-opt-label">${t('player.autodj.learnSkipsLabel')}</div>
+              <div class="autodj-opt-hint">${t('player.autodj.learnSkipsHint')}</div>
+            </div>
+            <label class="toggle-sw">
+              <input type="checkbox" id="dj-learn-skips" ${S.djLearnSkips ? 'checked' : ''}>
+              <span class="toggle-sw-track"><span class="toggle-sw-thumb"></span></span>
+            </label>
+          </div>
+          <div id="dj-learned" class="dj-learned" style="${S.djLearnSkips ? '' : 'display:none'}"></div>
         </div>
         <div class="autodj-opt-row">
           <div>
@@ -13677,6 +13733,17 @@ ${_webAnimSupported ? `
     localStorage.setItem(_djKey('min_rating'), S.djMinRating);
     _syncPrefs();
   };
+  document.getElementById('dj-learn-skips').addEventListener('change', e => {
+    S.djLearnSkips = e.target.checked;
+    S.djLearnSkips
+      ? localStorage.removeItem(_uKey('dj_learn_skips'))
+      : localStorage.setItem(_uKey('dj_learn_skips'), '0');
+    _syncPrefs();
+    document.getElementById('dj-learned').style.display = S.djLearnSkips ? '' : 'none';
+    if (S.djLearnSkips) _renderDjLearned();
+    toast(t(S.djLearnSkips ? 'player.toast.learnSkipsOn' : 'player.toast.learnSkipsOff'));
+  });
+  if (S.djLearnSkips) _renderDjLearned();
   document.getElementById('dj-similar').addEventListener('change', e => {
     S.djSimilar = e.target.checked;
     S.djSimilar
@@ -18124,6 +18191,25 @@ function viewYoutube() {
             </div>
           </div>
 
+          <div id="yt-live-row" class="playback-row hidden" style="margin-bottom:.6rem;">
+            <div class="playback-row-label">
+              <div class="playback-row-name"><span class="yt-live-badge">${t('player.ytdl.liveBadge')}</span> ${t('player.ytdl.labelMaxHours')}</div>
+              <div class="playback-row-hint">${t('player.ytdl.maxHoursHint', { max: 12 })}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:.4rem;flex-shrink:0;">
+              <input type="number" id="yt-max-hours" class="settings-select" style="width:4.2rem;min-width:0;flex:none;" min="0.25" max="12" step="0.25" inputmode="decimal">
+              <span style="font-size:.82rem;color:var(--t2);">${t('player.ytdl.hoursUnit')}</span>
+            </div>
+          </div>
+
+          <div id="yt-folder-row" class="playback-row hidden" style="margin-bottom:.6rem;">
+            <div class="playback-row-label">
+              <div class="playback-row-name">${t('player.ytdl.labelFolder')}</div>
+              <div class="playback-row-hint">${t('player.ytdl.folderHint')}</div>
+            </div>
+            <select id="yt-folder" class="settings-select"></select>
+          </div>
+
           <div class="playback-row" style="margin-bottom:.6rem;">
             <div class="playback-row-label">
               <div class="playback-row-name">${t('player.ytdl.labelFormat')}</div>
@@ -18163,6 +18249,18 @@ function viewYoutube() {
   const previewArea = document.getElementById('yt-preview-area');
   const statusEl   = document.getElementById('yt-status');
   let thumbUrl = null;
+  let isLive = false;
+  const LIVE_MAX_HOURS = 12;
+
+  api('GET', 'api/v1/ytdl/folders').then(({ folders }) => {
+    if (!Array.isArray(folders) || folders.length < 2) return;
+    const sel = document.getElementById('yt-folder');
+    if (!sel) return;
+    const saved = localStorage.getItem(_uKey('ytdl_folder'));
+    sel.innerHTML = folders.map(f => `<option value="${esc(f.vpath)}" ${f.vpath === saved ? 'selected' : ''}>${esc(f.vpath)}</option>`).join('');
+    sel.addEventListener('change', () => localStorage.setItem(_uKey('ytdl_folder'), sel.value));
+    document.getElementById('yt-folder-row').classList.remove('hidden');
+  }).catch(() => {});
 
   previewBtn.addEventListener('click', async () => {
     const url = urlInput.value.trim();
@@ -18177,6 +18275,9 @@ function viewYoutube() {
       document.getElementById('yt-title').value  = info.title  || '';
       document.getElementById('yt-artist').value = info.artist || '';
       document.getElementById('yt-album').value  = info.album  || '';
+      isLive = info.isLive === true;
+      document.getElementById('yt-live-row').classList.toggle('hidden', !isLive);
+      document.getElementById('yt-max-hours').value = '';
       thumbUrl = info.thumbnail || null;
       const thumb = document.getElementById('yt-thumb');
       if (info.thumbnail) { thumb.src = info.thumbnail; thumb.style.display = ''; }
@@ -18197,38 +18298,71 @@ function viewYoutube() {
       : localStorage.removeItem(_uKey('ytdl_format'));
   });
 
-  // Poll until a ytdl job reaches 'done' or 'error' (max 10 min; 3 h with video, a concert is gigabytes)
-  async function _pollYtdlJob(jobId, video) {
-    const deadline = Date.now() + (video ? 180 : 10) * 60 * 1000;
+  // Poll until a ytdl job reaches 'done' or 'error' (max 10 min; 3 h with video, a concert is gigabytes;
+  // a live recording runs for its full limit)
+  async function _pollYtdlJob(jobId, video, maxHours) {
+    const minutes = maxHours ? maxHours * 60 + 45 : (video ? 180 : 10);
+    const deadline = Date.now() + minutes * 60 * 1000;
     while (Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 2000));
       const jobs = await api('GET', 'api/v1/ytdl/downloads');
       const job = jobs[jobId];
       if (!job) continue;
       if (job.status === 'done') return job;
-      if (job.status === 'error') throw new Error(job.error || t('player.toast.ytDownloadFailed'));
+      if (job.status === 'error') {
+        if (job.reason === 'liveNeedsLimit') throw new Error(t('player.ytdl.liveNeedsHours', { max: LIVE_MAX_HOURS }));
+        if (job.reason === 'timeout') throw new Error(t('player.ytdl.errorStopped'));
+        throw new Error(job.error || t('player.toast.ytDownloadFailed'));
+      }
     }
     throw new Error(t('player.ytdl.errorTimeout'));
   }
 
-  document.getElementById('yt-dl-btn').addEventListener('click', async () => {
+  document.getElementById('yt-dl-btn').addEventListener('click', () => _startYtDownload(false));
+
+  async function _startYtDownload(allowDuplicate) {
     const url    = urlInput.value.trim();
     const dlBtn  = document.getElementById('yt-dl-btn');
     const title  = document.getElementById('yt-title').value.trim();
     const artist = document.getElementById('yt-artist').value.trim();
     const album  = document.getElementById('yt-album').value.trim();
     const video  = document.getElementById('yt-video').checked;
+    const folderSel = document.getElementById('yt-folder');
+    const vpath = folderSel && !document.getElementById('yt-folder-row').classList.contains('hidden') ? folderSel.value : undefined;
+    let maxHours;
+    if (isLive) {
+      const hoursEl = document.getElementById('yt-max-hours');
+      maxHours = Number.parseFloat(hoursEl.value);
+      if (!(maxHours >= 0.25 && maxHours <= LIVE_MAX_HOURS)) {
+        toast(t('player.ytdl.liveNeedsHours', { max: LIVE_MAX_HOURS }));
+        hoursEl.focus();
+        return;
+      }
+    }
     dlBtn.disabled = true;
     dlBtn.textContent = t('player.ytdl.btnDownloading');
-    statusEl.textContent = t('player.ytdl.downloadingStatus');
+    statusEl.textContent = maxHours ? t('player.ytdl.recordingStatus', { hours: maxHours }) : t('player.ytdl.downloadingStatus');
     try {
-      const { jobId } = await api('POST', 'api/v1/ytdl/', {
-        url,
-        outputCodec: document.getElementById('yt-format').value,
-        video,
-        metadata: { title, artist, album },
-      });
-      const job = await _pollYtdlJob(jobId, video);
+      let started;
+      try {
+        started = await api('POST', 'api/v1/ytdl/', {
+          url,
+          outputCodec: document.getElementById('yt-format').value,
+          video,
+          ...(vpath ? { vpath } : {}),
+          ...(maxHours ? { maxHours } : {}),
+          ...(allowDuplicate ? { allowDuplicate: true } : {}),
+          metadata: { title, artist, album },
+        });
+      } catch (err) {
+        if (err.status !== 409 || err.code !== 'exists') throw err;
+        statusEl.textContent = '';
+        const name = [artist, title].filter(Boolean).join(' - ') || title;
+        showConfirmModal(t('player.ytdl.existsTitle'), t('player.ytdl.existsMsg', { file: name }), () => _startYtDownload(true));
+        return;
+      }
+      const { jobId } = started;
+      const job = await _pollYtdlJob(jobId, video, maxHours);
       const videoLine = job.videoFilePath
         ? `<br><span style="color:var(--primary);">${t('player.ytdl.savedVideoStatus', { path: esc(job.videoFilePath) })}</span>`
         : job.videoMissing ? `<br><span style="color:var(--t2);">${t('player.ytdl.videoMissing')}</span>` : '';
@@ -18270,7 +18404,7 @@ function viewYoutube() {
       dlBtn.disabled = false;
       dlBtn.textContent = t('player.ytdl.btnDownload');
     }
-  });
+  }
 }
 
 // ── AUDIO CONTENT VIEW (audio-books + recordings) ───────────────────────────
@@ -21701,6 +21835,11 @@ function _rgGain(s) {
   return { db, src };
 }
 
+function _rgLinear(s) {
+  const rg = _rgGain(s);
+  return rg ? Math.pow(10, rg.db / 20) : 1.0;
+}
+
 function _applyRGGain(s) {
   if (!_rgGainNode) return;
   const badge = document.getElementById('player-rg-badge');
@@ -22256,6 +22395,12 @@ function _startGapless(nextIdx) {
     _nextElGain.gain.setValueAtTime(0.0, audioCtx.currentTime); // pin current
     _nextElGain.gain.setValueAtTime(0.0, endAt);                // hold until swap
     _nextElGain.gain.linearRampToValueAtTime(1.0, endAt + RAMP);
+    // ReplayGain is shared by both elements: switch it to the incoming track at the same instant
+    if (_rgGainNode) {
+      _rgGainNode.gain.cancelScheduledValues(audioCtx.currentTime);
+      _rgGainNode.gain.setValueAtTime(_rgGainNode.gain.value, audioCtx.currentTime);
+      _rgGainNode.gain.setValueAtTime(_rgLinear(next), endAt);
+    }
     _xfadeEl.play().catch(() => {});  // flows at gain=0 until endAt
   }, Math.max(0, remaining * 1000 - WARMUP_MS));
 }
@@ -22685,20 +22830,7 @@ function _startCrossfade(nextIdx) {
     // shared by both elements, so an instant hard-set at handoff time would cause
     // a sudden volume spike if the two tracks have different ReplayGain levels.
     if (_rgGainNode) {
-      // Compute next song's RG target gain (mirrors _applyRGGain logic, uses s.rg first)
-      let _toGainDb = null;
-      if (S.rgEnabled && next?.rg) {
-        if (S.rgMode === 'album' && next.rg.albumGain != null) {
-          _toGainDb = Number(next.rg.albumGain);
-          if (S.rgClip && next.rg.albumPeak != null) _toGainDb = Math.min(_toGainDb, -next.rg.albumPeak);
-        } else if (next.rg.trackGain != null) {
-          _toGainDb = Number(next.rg.trackGain);
-          if (S.rgClip && next.rg.truePeak != null) _toGainDb = Math.min(_toGainDb, -next.rg.truePeak);
-        }
-      }
-      if (_toGainDb == null && S.rgEnabled && next?.replaygain != null) _toGainDb = Number(next.replaygain);
-      if (_toGainDb != null) _toGainDb += (S.rgPreamp || 0);
-      const toRG = _toGainDb != null ? Math.pow(10, _toGainDb / 20) : 1.0;
+      const toRG = _rgLinear(next);
       _rgGainNode.gain.cancelScheduledValues(audioCtx.currentTime);
       _rgGainNode.gain.setValueAtTime(_rgGainNode.gain.value, audioCtx.currentTime);
       _rgGainNode.gain.linearRampToValueAtTime(toRG, audioCtx.currentTime + xf);
@@ -23006,6 +23138,7 @@ function _collectPrefs() {
     repeat:            localStorage.getItem('ms2_repeat_'         + u),
     autodj:            localStorage.getItem('ms2_autodj_'         + u),
     dj_similar:        localStorage.getItem('ms2_dj_similar_'     + u),
+    dj_learn_skips:    localStorage.getItem('ms2_dj_learn_skips_' + u),
     dj_dice:           localStorage.getItem('ms2_dj_dice_'        + u),
     dj_min_rating:     localStorage.getItem('ms2_dj_min_rating_'  + u),
     dj_vpaths:         localStorage.getItem('ms2_dj_vpaths_'      + u),
@@ -23103,6 +23236,7 @@ function _applyServerSettings(data) {
   if (prefs.repeat != null) { ls('ms2_repeat_' + u, prefs.repeat); S.repeat = prefs.repeat || 'off'; _syncRepeatIcon(); }
   if (prefs.autodj        != null) ls('ms2_autodj_' + u, prefs.autodj);
   if (prefs.dj_similar    != null) { ls('ms2_dj_similar_' + u, prefs.dj_similar); S.djSimilar = prefs.dj_similar === '1'; }
+  if (prefs.dj_learn_skips != null) { ls('ms2_dj_learn_skips_' + u, prefs.dj_learn_skips); S.djLearnSkips = prefs.dj_learn_skips !== '0'; }
   if (prefs.dj_dice       != null) { ls('ms2_dj_dice_' + u, prefs.dj_dice); S.djDice = prefs.dj_dice === '1'; }
   if (prefs.dj_min_rating != null) { ls('ms2_dj_min_rating_' + u, prefs.dj_min_rating); S.djMinRating = Number.parseInt(prefs.dj_min_rating || '0'); }
   if (prefs.dj_vpaths     != null) {

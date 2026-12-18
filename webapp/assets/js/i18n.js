@@ -46,24 +46,26 @@ const I18N = (() => {
   }
 
   // ── Plural resolver ───────────────────────────────────────────
-  // Supports { zero, one, two, few, many, other } objects.
-  function pluralize(val, count) {
+  // Supports { zero, one, two, few, many, other } objects, picked by the language's own CLDR rules.
+  const pluralRules = {};
+  function pluralize(val, count, lang) {
     if (typeof val !== 'object') { return val; }
-    if (count === 0 && val.zero  !== undefined) { return val.zero;  }
-    if (count === 1 && val.one   !== undefined) { return val.one;   }
-    if (count === 2 && val.two   !== undefined) { return val.two;   }
-    if (val.few   !== undefined && count >= 3 && count <= 10) { return val.few; }
+    if (count === 0 && val.zero !== undefined) { return val.zero; }
+    let cat = 'other';
+    try { cat = (pluralRules[lang] ||= new Intl.PluralRules(lang)).select(count); } catch { cat = count === 1 ? 'one' : 'other'; }
+    if (val[cat] !== undefined) { return val[cat]; }
     return val.other !== undefined ? val.other : (val.one || '');
   }
 
   // ── Core translate function ───────────────────────────────────
   mod.t = (key, params) => {
     let val = resolve(strings, key);
-    if (val === undefined) { val = resolve(fallback, key); }
+    let lang = currentLang;
+    if (val === undefined) { val = resolve(fallback, key); lang = DEFAULT_LANG; }
 
     // Handle plurals when params.count is provided
     if (params && typeof params.count === 'number' && typeof val === 'object') {
-      val = pluralize(val, params.count);
+      val = pluralize(val, params.count, lang);
     }
 
     let str = typeof val === 'string' ? val : key;

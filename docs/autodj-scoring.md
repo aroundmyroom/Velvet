@@ -197,6 +197,28 @@ original single-song-per-request behaviour (`_leanRandomPick` /
 `src/api/db.js`) for API clients that still call it that way. No Velvet
 client uses that path any more.
 
+## Learning from skips
+
+**Learn from skips** (Auto-DJ settings, on by default, synced as the pref `dj_learn_skips`; `'0'` = off) makes
+Auto-DJ play fewer songs like the ones you skip. The code is `src/autodj/skip-learning.js`.
+
+- **What counts.** Only songs Auto-DJ picked itself (`play_events.dj_pick = 1`: the web player sends a pick trace
+  with the play start, a room marks its DJ songs). A skip counts when it came early: under 30 s, or under 30 % of
+  a long track. A pick played to at least half counts as listened.
+- **What it learns.** Per user, over the last 90 days, for every song, artist (the same artist keys as the
+  cooldown, so `Artist A feat. B` counts for both) and genre: the skips against the listens. Each event weighs
+  half as much after 14 days. The penalty for an artist or genre is `skips / (skips + listens + 2)`, so an artist
+  you also listen to a lot is punished little; a genre counts at 70 %. One fresh skip of a song gives it 0.6.
+- **How it picks.** Every candidate gets the highest of those as `skipPenalty` (0–1), and both scorers subtract
+  `0.15 × skipPenalty` (`_djScoreSong` in the browser, `scoreSong` on the server; the parity test covers it). A
+  song skipped twice within 30 days is left out of the pool, unless nothing else is left.
+- **Where.** The browser's batch (`random-songs` with `returnAll` adds `metadata['skip-penalty']`), Velvet Rooms
+  (the room follows its player's switch), the TV app / Server Remote (`/api/v1/autodj/next`) and the Subsonic
+  radio. The profile is cached per user for 10 minutes and rebuilt at every skip.
+- **What you see.** Under the switch: the artists, genres and songs it learned, each with a forget button
+  (`POST /api/v1/autodj/learned/forget`), and **Forget everything learned** (`…/learned/reset`). Forgetting stores a
+  timestamp in `autodj_forget`; skips from before it are ignored, newer skips count again.
+
 ## Clients without their own Auto-DJ (`POST /api/v1/autodj/next`)
 
 `webapp/tizen/app.js` (Samsung TV) and `webapp/server-remote/app.js` (Server

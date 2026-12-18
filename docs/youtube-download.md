@@ -52,14 +52,28 @@ The download form has an **Also save the video** switch, off by default. Off, on
 - Videos are large: a 1.5-hour concert in 1080p is around 2.5 GB. The video is first written to the server's temp folder, then copied into the folder. The player waits up to 3 hours for a video download, instead of 10 minutes.
 - When the source has no video, only the audio is saved, and the status says so.
 
-Filenames are saved as `Artist - Title.opus` (or `Title.opus` if no artist), max 200 characters, with `/ \ ? % * : | " < >` replaced by `_`. An existing file is never overwritten — `_1`, `_2`, … is appended.
+Filenames are saved as `Artist - Title.opus` (or `Title.opus` if no artist), max 200 characters, with `/ \ ? % * : | " < >` replaced by `_`. When that file is already in the folder, the player asks first whether to download it again; if you say yes, the new file gets `_1`, `_2`, … appended. An existing file is never overwritten.
+
+## Live streams
+
+When the link is a stream that is live right now, the preview shows a **Live** badge and a **Record for … hours** field. Recording needs a limit, because a live stream has no end: fill in 0.25 to 12 hours. Velvet records the stream with ffmpeg for at most that long (`--downloader ffmpeg --downloader-args "ffmpeg_o:-t <seconds>"`), then extracts and tags the audio as usual; **Also save the video** works here too.
+
+- The recording starts at the live point, not at the beginning of the broadcast.
+- The player waits for the full limit plus a margin; the server stops a recording that runs 30 minutes past its limit.
+- A live stream sent without a limit (an API client) is refused: yt-dlp stops on `--break-match-filters "!is_live"` and the job ends with `reason: 'liveNeedsLimit'`.
+- A normal (not live) download that runs for more than 6 hours is stopped.
+
+## Choosing the folder
+
+When you can access more than one folder of type `youtube` or `recordings`, the form shows a **Save to** list. The choice is remembered in this browser. With one folder the list is hidden and downloads go there, as before.
 
 ## API
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/v1/ytdl/metadata?url=` | Preview: `{ title, artist, album: '', year, thumbnail }` |
-| `POST` | `/api/v1/ytdl/` | `{ url, outputCodec: opus\|mp3\|m4a\|ogg, video?: boolean, metadata: { title, artist, album, year } }` → `{ jobId }` |
+| `GET` | `/api/v1/ytdl/metadata?url=` | Preview: `{ title, artist, album: '', year, thumbnail, isLive, duration }` |
+| `GET` | `/api/v1/ytdl/folders` | The folders the user may download into: `{ folders: [{ vpath, type }] }` |
+| `POST` | `/api/v1/ytdl/` | `{ url, outputCodec: opus\|mp3\|m4a\|ogg, video?: boolean, vpath?, maxHours?, allowDuplicate?, metadata: { title, artist, album, year } }` → `{ jobId }`; `409 { code: 'exists' }` for a name already in the folder |
 | `GET` | `/api/v1/ytdl/downloads` | The caller's running and recent jobs (admins see every user's; finished jobs are kept 10 minutes), keyed by job id |
 
 Only `http`/`https` URLs are accepted, and a URL whose host resolves to a private or loopback address is refused (`400`, "That URL is not allowed").

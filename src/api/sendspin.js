@@ -163,6 +163,7 @@ SCHEMAS.autoDj = Joi.object({
   ...SCHEMAS.rg,
   settings: Joi.object({
     similar: Joi.boolean(),
+    learnSkips: Joi.boolean(),
     bpmContinuity: Joi.boolean(),
     bpmBase: Joi.number().min(20).max(300).allow(null),
     bpmTolerance: Joi.number().min(0).max(100),

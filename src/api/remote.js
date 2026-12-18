@@ -49,13 +49,15 @@ export function setupAfterAuth(velvet, server) {
         if (!token) { throw new Error('Token Not Found'); }
         decoded = jwt.verify(token, config.program.secret);
         // A scoped or revoked token must not mint itself a fresh one
-        if (decoded.scope || !isTokenCurrent(decoded)) { throw new Error('Not a current login token'); }
+        if (decoded.scope || decoded.shareToken || typeof decoded.username !== 'string' || !decoded.username || !isTokenCurrent(decoded)) {
+          throw new Error('Not a current login token');
+        }
       }
 
       info.req.jukeboxUser = decoded?.username ?? 'velvet-user';
       cb(true);
     } catch (err) {
-      winston.error('WS Connection Failed', { stack: err });
+      winston.error(`WS Connection Failed: ${err.name}`);
       cb(false, 401, 'Unauthorized');
     }
   }});

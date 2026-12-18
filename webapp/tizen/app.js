@@ -96,20 +96,21 @@ function hide(id) { el(id).classList.add('hidden'); }
    Keys, {{param}} interpolation, plural objects and the language choice follow that engine; the
    markup keeps its English text until a locale has loaded, and every missing key falls back to English.
    ────────────────────────────────────────────────────────────────────────── */
-var L10N = { strings: {}, fallback: {} };
+var L10N = { strings: {}, fallback: {}, lang: 'en' };
 
-function _pluralize(val, count) {
-  if (count === 0 && val.zero  !== undefined) return val.zero;
-  if (count === 1 && val.one   !== undefined) return val.one;
-  if (count === 2 && val.two   !== undefined) return val.two;
-  if (val.few !== undefined && count >= 3 && count <= 10) return val.few;
+function _pluralize(val, count, lang) {
+  if (count === 0 && val.zero !== undefined) return val.zero;
+  var cat = count === 1 ? 'one' : 'other';
+  try { cat = new Intl.PluralRules(lang).select(count); } catch (e) { /* an old TV browser: one/other */ }
+  if (val[cat] !== undefined) return val[cat];
   return val.other !== undefined ? val.other : (val.one || '');
 }
 
 function t(key, params) {
   var val = L10N.strings[key];
-  if (val === undefined) val = L10N.fallback[key];
-  if (val && typeof val === 'object' && params && typeof params.count === 'number') val = _pluralize(val, params.count);
+  var lang = L10N.lang;
+  if (val === undefined) { val = L10N.fallback[key]; lang = 'en'; }
+  if (val && typeof val === 'object' && params && typeof params.count === 'number') val = _pluralize(val, params.count, lang);
   var str = typeof val === 'string' ? val : key;
   if (!params) return str;
   return str.replace(/\{\{(\w+)\}\}/g, function(m, p) {
@@ -152,6 +153,7 @@ function loadLocales() {
     return _fetchLocale(lang).catch(function() { lang = 'en'; return en; });
   }).then(function(strings) {
     L10N.strings = strings;
+    L10N.lang = lang;
     document.documentElement.lang = lang;
     translatePage();
   }).catch(function() { /* server unreachable: the markup keeps its English */ });

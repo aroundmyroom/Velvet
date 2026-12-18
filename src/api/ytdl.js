@@ -92,19 +92,18 @@ async function _urlError(raw) {
   return null;
 }
 
-function _getUserRecordingFolder(user) {
+// Folders a download may go to: the user's 'youtube' folders first, then 'recordings'
+function _getUserRecordingFolders(user) {
   const folders = config.program.folders || {};
   const accessible = user.vpaths || [];
-  // Prefer a dedicated 'youtube' folder; fall back to 'recordings' if none configured
-  for (const vpath of accessible) {
-    const f = folders[vpath];
-    if (f?.type === 'youtube') return { vpath, root: f.root };
+  const out = [];
+  for (const type of ['youtube', 'recordings']) {
+    for (const vpath of accessible) {
+      const f = folders[vpath];
+      if (f?.type === type) out.push({ vpath, root: f.root, type });
+    }
   }
-  for (const vpath of accessible) {
-    const f = folders[vpath];
-    if (f?.type === 'recordings') return { vpath, root: f.root };
-  }
-  return null;
+  return out;
 }
 
 // Strip common YouTube title noise and split "Artist - Title"
@@ -161,12 +160,28 @@ async function _ytdlpInfo(url, ytdlp, ffmpegDir) {
 const VIDEO_ARGS = ['-f', 'bv*+ba/b', '-S', 'vcodec:h264,res:1080,acodec:aac', '--merge-output-format', 'mp4', '-k'];
 const VIDEO_EXTS = ['mp4', 'mkv', 'webm', 'mov'];
 
+// A live stream has no end, so it is only recorded with a time limit (ffmpeg -t);
+// without one yt-dlp refuses it (--break-match-filters exits 101).
+const LIVE_MAX_HOURS = 12;
+const LIVE_REFUSED_EXIT = 101;
+const LIVE_TIMEOUT_MARGIN_MS = 30 * 60 * 1000;
+const DOWNLOAD_TIMEOUT_MS = 6 * 60 * 60 * 1000;
+
+function _jobError(message, reason) {
+  return Object.assign(new Error(message), { reason });
+}
+
 // Download audio + thumbnail via yt-dlp into tmpDir using 'track' as the base name.
 // Produces: tmpDir/track.<ext>  and  tmpDir/track.jpg  (+ tmpDir/track.mp4 with `video`)
-async function _ytdlpDownload(url, tmpDir, format, ffmpegDir, ytdlp, video) {
+async function _ytdlpDownload(url, tmpDir, format, ffmpegDir, ytdlp, { video = false, maxHours = null } = {}) {
+  const liveArgs = maxHours
+    ? ['--downloader', 'ffmpeg', '--downloader-args', `ffmpeg_o:-t ${Math.round(maxHours * 3600)}`]
+    : ['--break-match-filters', '!is_live'];
+  const timeoutMs = maxHours ? maxHours * 3600 * 1000 + LIVE_TIMEOUT_MARGIN_MS : DOWNLOAD_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     const proc = spawn(ytdlp, [
       ...(video ? VIDEO_ARGS : []),
+      ...liveArgs,
       '-x', '--audio-format', format,
       '--write-thumbnail', '--convert-thumbnails', 'jpg',
       '--no-playlist', '--no-warnings', '--quiet', '--no-part',
@@ -175,12 +190,24 @@ async function _ytdlpDownload(url, tmpDir, format, ffmpegDir, ytdlp, video) {
       '--', url,
     ], { stdio: ['ignore', 'ignore', 'pipe'] });
     let err = '';
-    proc.stderr.on('data', d => err += d);
+    let timedOut = false;
+    let killTimer = null;
+    // SIGINT first: yt-dlp is a PyInstaller binary that only removes its unpacked temp dir on a clean exit
+    const timer = setTimeout(() => {
+      timedOut = true;
+      proc.kill('SIGINT');
+      killTimer = setTimeout(() => proc.kill('SIGKILL'), 15_000);
+    }, timeoutMs);
+    proc.stderr.on('data', d => { if (err.length < 64 * 1024) err += d; });
     proc.on('close', code => {
-      if (code === 0) resolve();
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      if (timedOut) reject(_jobError('Download took too long and was stopped', 'timeout'));
+      else if (code === 0) resolve();
+      else if (code === LIVE_REFUSED_EXIT && !maxHours) reject(_jobError('This is a live stream: set a maximum number of hours to record it', 'liveNeedsLimit'));
       else reject(new Error(err.trim() || `yt-dlp download failed with code ${code}`));
     });
-    proc.on('error', reject);
+    proc.on('error', e => { clearTimeout(timer); reject(e); });
   });
 }
 
@@ -238,17 +265,21 @@ async function _findVideo(tmpDir) {
   return null;
 }
 
+function _targetName(value) {
+  const safePart = (s) => (s || '').replaceAll(/[/\\?%*:|"<>]/g, '_').trim();
+  const safeTitle  = safePart(value.title)  || 'track';
+  const safeArtist = safePart(value.artist);
+  const baseName   = safeArtist ? `${safeArtist} - ${safeTitle}`.slice(0, 200) : safeTitle.slice(0, 200);
+  const extMap = { mp3: 'mp3', m4a: 'm4a', ogg: 'ogg' };
+  return { baseName, ext: extMap[value.outputCodec] || 'opus' };
+}
+
 async function _runDownloadJob(jobId, value, recFolder) {
   const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'velvet-ytdl-'));
   let finalFile;
   let videoFile;
   try {
-    const safePart = (s) => (s || '').replaceAll(/[/\\?%*:|"<>]/g, '_').trim();
-    const safeTitle  = safePart(value.title)  || 'track';
-    const safeArtist = safePart(value.artist);
-    const baseName   = safeArtist ? `${safeArtist} - ${safeTitle}`.slice(0, 200) : safeTitle.slice(0, 200);
-    const extMap = { mp3: 'mp3', m4a: 'm4a', ogg: 'ogg' };
-    const ext = extMap[value.outputCodec] || 'opus';
+    const { baseName, ext } = _targetName(value);
 
     await fsp.mkdir(recFolder.root, { recursive: true });
     finalFile = await _resolveNonColliding(recFolder.root, baseName, ext);
@@ -258,7 +289,7 @@ async function _runDownloadJob(jobId, value, recFolder) {
     const ytdlp     = await _ytdlpBin();
     const ffmpegDir = _ffmpegDir();
 
-    await _ytdlpDownload(value.url, tmpDir, ext, ffmpegDir, ytdlp, value.video);
+    await _ytdlpDownload(value.url, tmpDir, ext, ffmpegDir, ytdlp, { video: value.video, maxHours: value.maxHours });
 
     const hasThumb = await fsp.access(tmpThumb).then(() => true).catch(() => false);
     await _ffmpegTag(tmpFile, finalFile, {
@@ -289,6 +320,7 @@ async function _runDownloadJob(jobId, value, recFolder) {
     downloadTracker.set(jobId, {
       ...downloadTracker.get(jobId),
       status: 'error', error: err.message || 'Download failed', finished: Date.now(),
+      ...(err.reason ? { reason: err.reason } : {}),
     });
     if (finalFile) await fsp.unlink(finalFile).catch(() => {});
     if (videoFile) await fsp.unlink(videoFile).catch(() => {});
@@ -339,14 +371,26 @@ export function setup(velvet) {
       else if (info.release_date) year = info.release_date.substring(0, 4);
       else if (info.upload_date) year = info.upload_date.slice(0, 4);
       const thumbnail = info.thumbnail || null;
-      res.json({ title, artist, album: '', year, thumbnail });
+      const isLive = info.is_live === true || info.live_status === 'is_live';
+      res.json({ title, artist, album: '', year, thumbnail, isLive, duration: Number(info.duration) || null });
     } catch (err) {
       res.status(400).json({ error: err.message || 'Failed to fetch video info' });
     }
   });
 
+  // ── GET /api/v1/ytdl/folders ──────────────────────────────────────────────
+  velvet.get('/api/v1/ytdl/folders', (req, res) => {
+    if (config.program.noUpload) {
+      return res.status(403).json({ error: 'YouTube download is disabled on this server' });
+    }
+    if (!req.user['allow-youtube-download']) {
+      return res.status(403).json({ error: 'YouTube download not enabled for this user' });
+    }
+    res.json({ folders: _getUserRecordingFolders(req.user).map(({ vpath, type }) => ({ vpath, type })) });
+  });
+
   // ── POST /api/v1/ytdl/ ────────────────────────────────────────────────────
-  // Body: { url, outputCodec, video, metadata: { title, artist, album, year } }
+  // Body: { url, outputCodec, video, vpath, maxHours, allowDuplicate, metadata: { title, artist, album, year } }
   // Matches upstream Velvet API shape. Returns { jobId } immediately;
   // poll GET /api/v1/ytdl/downloads for completion.
   velvet.post('/api/v1/ytdl/', async (req, res) => {
@@ -360,6 +404,9 @@ export function setup(velvet) {
       url:         Joi.string().required(),
       outputCodec: Joi.string().valid('opus', 'mp3', 'm4a', 'ogg').default('opus'),
       video:       Joi.boolean().default(false),
+      vpath:       Joi.string().optional(),
+      maxHours:    Joi.number().min(0.25).max(LIVE_MAX_HOURS).optional(),
+      allowDuplicate: Joi.boolean().default(false),
       metadata: Joi.object({
         title:  Joi.string().max(200).allow('').optional(),
         artist: Joi.string().max(200).allow('').optional(),
@@ -376,14 +423,25 @@ export function setup(velvet) {
     value.year   = flatMeta.year   || '';
     const urlError = await _urlError(value.url);
     if (urlError) return res.status(400).json({ error: urlError });
-    const recFolder = _getUserRecordingFolder(req.user);
-    if (!recFolder) {
+    const recFolders = _getUserRecordingFolders(req.user);
+    if (!recFolders.length) {
       return res.status(400).json({ error: 'No recordings folder configured and accessible. Set a folder type to "recordings" in Admin → Folders.' });
+    }
+    const recFolder = value.vpath ? recFolders.find(f => f.vpath === value.vpath) : recFolders[0];
+    if (!recFolder) return res.status(400).json({ error: 'That folder is not available for downloads' });
+
+    const { baseName, ext } = _targetName(value);
+    const existing = `${baseName}.${ext}`;
+    if (!value.allowDuplicate && await fsp.access(path.join(recFolder.root, existing)).then(() => true, () => false)) {
+      return res.status(409).json({ error: 'A file with this name already exists', code: 'exists', file: existing });
     }
 
     // Return job ID immediately — client polls GET /api/v1/ytdl/downloads
     const jobId = String(++_jobCounter);
-    downloadTracker.set(jobId, { status: 'running', url: value.url, title: value.title || value.url, started: Date.now(), user: req.user.username });
+    downloadTracker.set(jobId, {
+      status: 'running', url: value.url, title: value.title || value.url, started: Date.now(), user: req.user.username,
+      vpath: recFolder.vpath, ...(value.maxHours ? { maxHours: value.maxHours } : {}),
+    });
     res.json({ jobId, message: 'Download started' });
     _runDownloadJob(jobId, value, recFolder);
   });

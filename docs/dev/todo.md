@@ -380,7 +380,6 @@ The tag mode is **server-wide** (not per-user), stored in a new `server_settings
 
 ### Smart Auto-DJ — Personal Weights
 - [ ] Re-rank candidates by `completion_rate × recency_decay`
-- [ ] Penalise songs skipped >2× in the last 30 days
 
 ### 🎵 Acoustic Similarity & Audio Analysis
 

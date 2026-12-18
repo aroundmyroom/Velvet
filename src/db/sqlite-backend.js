@@ -417,6 +417,21 @@ export function init(dbDirectory) {
   `);
   // Migration: add cuepoints column for databases created before this feature
   try { db.exec('ALTER TABLE files ADD COLUMN cuepoints TEXT'); } catch { /* already exists */ }
+  // Auto-DJ skip learning: only skips of songs Auto-DJ picked itself count. Plays from before the column
+  // carry no pick marker; the ones made with Auto-DJ on are taken as its picks, once, when the column is added.
+  try {
+    db.exec('ALTER TABLE play_events ADD COLUMN dj_pick INTEGER DEFAULT 0');
+    db.exec("UPDATE play_events SET dj_pick = 1 WHERE source = 'autodj'");
+  } catch { /* already exists */ }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS autodj_forget (
+      user_id   TEXT NOT NULL,
+      kind      TEXT NOT NULL,
+      key       TEXT NOT NULL,
+      forgot_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, kind, key)
+    )
+  `);
   // Migration: add fixed_at column for scan-error auto-fix feature
   try { db.exec('ALTER TABLE scan_errors ADD COLUMN fixed_at INTEGER'); } catch { /* already exists */ }
   // Migration: add art_source column to track art provenance (embedded / directory / discogs)
@@ -4345,11 +4360,35 @@ export function getAlbumTracks(vpaths, username, key, opts = {}) {
 
 // ── Wrapped / Play Events ─────────────────────────────────────────────────
 
-export function insertPlayEvent({ user_id, file_hash, started_at, duration_ms, source, session_id }) {
+export function insertPlayEvent({ user_id, file_hash, started_at, duration_ms, source, session_id, dj_pick = false }) {
   const result = db.prepare(
-    'INSERT INTO play_events (user_id, file_hash, started_at, duration_ms, source, session_id) VALUES (?,?,?,?,?,?)'
-  ).run(user_id, file_hash, started_at, duration_ms ?? null, source ?? null, session_id ?? null);
+    'INSERT INTO play_events (user_id, file_hash, started_at, duration_ms, source, session_id, dj_pick) VALUES (?,?,?,?,?,?,?)'
+  ).run(user_id, file_hash, started_at, duration_ms ?? null, source ?? null, session_id ?? null, dj_pick ? 1 : 0);
   return Number(result.lastInsertRowid);
+}
+
+// Finished Auto-DJ picks since sinceMs, with the tags the skip learning groups by.
+export function getAutoDjPickEvents(userId, sinceMs) {
+  return db.prepare(`
+    SELECT pe.file_hash AS hash, pe.started_at, pe.played_ms, pe.duration_ms, pe.skipped, pe.completed,
+           f.title, f.artist, f.album_artist, f.genre
+    FROM play_events pe
+    LEFT JOIN files f ON f.rowid = (SELECT rowid FROM files WHERE hash = pe.file_hash LIMIT 1)
+    WHERE pe.user_id = ? AND pe.dj_pick = 1 AND pe.started_at >= ? AND pe.ended_at IS NOT NULL
+  `).all(userId, sinceMs);
+}
+
+export function getAutoDjForgets(userId) {
+  return db.prepare('SELECT kind, key, forgot_at FROM autodj_forget WHERE user_id = ?').all(userId);
+}
+
+export function setAutoDjForget(userId, kind, key, at) {
+  db.prepare('INSERT INTO autodj_forget (user_id, kind, key, forgot_at) VALUES (?,?,?,?) ON CONFLICT(user_id, kind, key) DO UPDATE SET forgot_at = excluded.forgot_at')
+    .run(userId, kind, key, at);
+}
+
+export function clearAutoDjForgets(userId) {
+  db.prepare('DELETE FROM autodj_forget WHERE user_id = ?').run(userId);
 }
 
 export function recordPlaybackStart({ user_id, file_hash, started_at, duration_ms, source, session_id }) {

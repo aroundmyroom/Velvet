@@ -158,6 +158,16 @@ describe('Auto-DJ scoring: browser and server agree', () => {
     }
   });
 
+  it('subtracts the learned skip penalty the same way', () => {
+    const rng = mulberry32(1218);
+    for (let i = 0; i < 200; i++) {
+      const c = randomContext(rng);
+      const song = { ...randomSong(rng), skipPenalty: Math.round(rng() * 1000) / 1000 };
+      assert.equal(serverScore(c, song), clientScore(client, c, song));
+      assert.ok(serverScore(c, song) <= serverScore(c, { ...song, skipPenalty: 0 }));
+    }
+  });
+
   it('picks the same winner from a pool', () => {
     const rng = mulberry32(7);
     for (let i = 0; i < 50; i++) {

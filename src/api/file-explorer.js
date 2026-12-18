@@ -123,8 +123,28 @@ export function setup(velvet) {
 
     let acceptedCount = 0;
     let firstRejectedExt = null;
+    let failed = null;
+    const writes = [];
+    const partial = new Set();
+    const removePartial = () => Promise.all([...partial].map(f => fs.unlink(f).catch(() => {})));
     const bb = busboy({ headers: req.headers, defParamCharset: 'utf8' });
+    const fail = (status, message) => {
+      if (failed) return;
+      failed = { status, message };
+      req.unpipe(bb);
+      req.resume();
+      setImmediate(() => bb.destroy());
+      Promise.allSettled(writes).then(removePartial).then(() => {
+        if (!res.headersSent) res.status(status).json({ error: message });
+      });
+    };
+    bb.on('error', err => {
+      winston.warn(`Upload from ${req.user.username} aborted: ${err.message}`);
+      fail(400, 'Malformed upload');
+    });
+    req.on('close', () => { if (!req.complete) bb.destroy(); });
     bb.on('file', (fieldname, file, info) => {
+      if (failed) { file.resume(); return; }
       // Use path.basename() to strip any directory components from the
       // client-supplied filename before joining it to the upload path (CWE-22 fix).
       const safeFilename = path.basename(info.filename);
@@ -143,10 +163,25 @@ export function setup(velvet) {
       acceptedCount++;
       const saveTo = resolvePathWithinRoot(pathInfo.fullPath, safeFilename);
       winston.info(`Uploading from ${req.user.username} to: ${saveTo}`);
-      file.pipe(fsOld.createWriteStream(saveTo));
+      const out = fsOld.createWriteStream(saveTo);
+      let outFailed = false;
+      partial.add(saveTo);
+      file.once('end', () => { if (!outFailed) partial.delete(saveTo); });
+      writes.push(new Promise(resolve => out.once('close', resolve)));
+      out.on('error', err => {
+        winston.error(`Upload write failed for ${saveTo}: ${err.message}`);
+        outFailed = true;
+        file.unpipe(out);
+        file.resume();
+        fail(500, 'Upload failed');
+      });
+      file.on('error', () => out.end());
+      file.pipe(out);
     });
 
-    bb.on('close', () => {
+    bb.on('close', async () => {
+      await Promise.allSettled(writes);
+      if (failed || res.headersSent) return;
       if (firstRejectedExt && acceptedCount === 0) {
         return res.status(400).json({ error: `File type not allowed: .${firstRejectedExt}` });
       }

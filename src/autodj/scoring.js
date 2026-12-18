@@ -165,6 +165,9 @@ function rangeScore(diff, tol) {
 //   bpmBase        S.djBpmBase       bpmTolerance  S.djBpmTolerance
 //   genreAnchor    _djGenreAnchor()  genreFilter   see genreFilterScore
 //   artistHistory  S.djArtistHistory
+// skipPenalty (0..1, src/autodj/skip-learning.js) costs up to this much score
+const SKIP_WEIGHT = 0.15;
+
 export function scoreSong(song, ctx) {
   let wArtist = 0.35, wBpm = 0.25, wGenre = 0.13, wHarmonic = 0.07;
   if (!ctx.similarActive) {
@@ -234,6 +237,8 @@ export function scoreSong(song, ctx) {
   else if (aidx >= recent.length - 5) diversity = 0.0;
   else if (aidx >= recent.length - 10) diversity = 0.4;
   score += 0.10 * diversity;
+
+  score -= SKIP_WEIGHT * (song.skipPenalty || 0);
 
   return score;
 }

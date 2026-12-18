@@ -124,6 +124,9 @@ function sendArtFallback(res) {
 const _ART_SEND_OPTS = { maxAge: '365d', immutable: true };
 const _artExists = f => fs.promises.access(f).then(() => true, () => false);
 
+// Query strings can carry login, share and Subsonic credentials; keep them out of the log.
+const _logUrl = req => req.originalUrl.replace(/([?&](?:token|access_token|apikey|api_key|t|p|s)=)[^&#]*/gi, '$1***');
+
 export async function serveIt(configFile) {
   velvet = express();
 
@@ -524,23 +527,23 @@ export async function serveIt(configFile) {
       // Real Velvet routes all start with /api/, /rest/, /media/, /album-art/, /waveform/.
       const isApiPath = /^\/(api|rest|media|album-art|waveform)(\/|$)/i.test(req.originalUrl);
       if (isApiPath) {
-        winston.warn(`Auth failure on route ${req.originalUrl} [${status}]`);
+        winston.warn(`Auth failure on route ${_logUrl(req)} [${status}]`);
       } else {
-        winston.debug(`Auth probe (ignored) on ${req.originalUrl} [${status}]`);
+        winston.debug(`Auth probe (ignored) on ${_logUrl(req)} [${status}]`);
       }
     } else if (status === 416) {
       // Range Not Satisfiable — happens when the client cached a byte-offset
       // from before a file was rewritten. Not a server bug; log at debug level.
-      winston.debug(`Range not satisfiable on ${req.originalUrl} [416] — client will retry from 0`);
+      winston.debug(`Range not satisfiable on ${_logUrl(req)} [416] — client will retry from 0`);
     } else if (error.code === 'CLIENT_DISCONNECTED') {
       // Client navigated away before an async response (e.g. waveform pre-fetch) completed.
       // This is normal during playback transitions — log at debug only.
-      winston.debug(`Client disconnected before response on ${req.originalUrl}`);
+      winston.debug(`Client disconnected before response on ${_logUrl(req)}`);
     } else if (error.code === 'ECONNABORTED') {
       // The client stopped reading a stream mid-response — every skip, seek or track
       // change on a browser or a Sonos speaker does this. Nothing failed server-side,
       // so it does not belong at error level with a stack trace.
-      winston.debug(`Client aborted stream on ${req.originalUrl}`);
+      winston.debug(`Client aborted stream on ${_logUrl(req)}`);
     } else if (isClientRefusal(error, status)) {
       // The body parser / router refused the request before any route ran: invalid JSON,
       // a body over maxRequestSize, an unsupported charset or encoding, a URL whose
@@ -551,7 +554,7 @@ export async function serveIt(configFile) {
       // fixed line instead (req.path, not originalUrl: the query string can hold a token).
       winston.warn(`Rejected request ${req.method} ${req.path} [${status}${error.type ? ' ' + error.type : ''}]`);
     } else {
-      winston.error(`Server error on route ${req.originalUrl}: ${error.message}`, { stack: error });
+      winston.error(`Server error on route ${_logUrl(req)}: ${error.message}`, { stack: error });
     }
 
     // Check for validation error
@@ -835,6 +838,16 @@ function _setupExpressMiddleware(app) {
     next();
   });
 
+  // Any other spelling of the admin page (encoded letters, doubled slashes, dot segments) reaches the static
+  // mount past the guard below, so it is sent to the one canonical path first.
+  const ADMIN_ENTRY = new Set(['/admin', '/admin/', '/admin/index.html']);
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    let p;
+    try { p = path.posix.normalize(decodeURIComponent(req.path).replaceAll('\\', '/')); } catch { return next(); }
+    if (ADMIN_ENTRY.has(p) && p !== req.path) return res.redirect(302, '/admin/');
+    next();
+  });
   // Admin panel auth guard: a revoked token (password change, sign-out everywhere) is refused too
   app.get(['/admin', '/admin/index.html'], (req, res, next) => {
     if (config.program.lockAdmin === true) return res.send('<p>Admin Page Disabled</p>');

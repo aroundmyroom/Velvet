@@ -5,6 +5,7 @@ import WebError from '../util/web-error.js';
 import { joiValidate } from '../util/validation.js';
 import { locateMedia, MAX_MEDIA_FILEPATH } from '../util/media-locate.js';
 import { nextForUser } from '../autodj/library.js';
+import { skipProfileFor, learnedSummary, invalidateSkipProfile } from '../autodj/skip-learning.js';
 import { renderMetadataObj, enforceChildScope, computeChildExclusions, userDbVpaths } from './db.js';
 
 const MAX_RECENT = 200;
@@ -78,5 +79,27 @@ export function setup(velvet) {
       scope: enforcedScope(user, value.scope),
     });
     res.json({ song: row ? renderMetadataObj(row) : null });
+  });
+
+  // What Auto-DJ learned from early skips of its own picks (src/autodj/skip-learning.js)
+  velvet.get('/api/v1/autodj/learned', (req, res) => {
+    res.json(learnedSummary(skipProfileFor(req.user.username)));
+  });
+
+  velvet.post('/api/v1/autodj/learned/forget', (req, res) => {
+    const { value } = joiValidate(Joi.object({
+      kind: Joi.string().valid('artist', 'genre', 'song').required(),
+      key: Joi.string().max(500).required(),
+    }), req.body ?? {});
+    db.setAutoDjForget(req.user.username, value.kind, value.key, Date.now());
+    invalidateSkipProfile(req.user.username);
+    res.json({ ok: true });
+  });
+
+  velvet.post('/api/v1/autodj/learned/reset', (req, res) => {
+    db.clearAutoDjForgets(req.user.username);
+    db.setAutoDjForget(req.user.username, 'all', '', Date.now());
+    invalidateSkipProfile(req.user.username);
+    res.json({ ok: true });
   });
 }

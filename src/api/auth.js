@@ -54,7 +54,7 @@ export function setup(velvet) {
         token: token
       });
     } catch (err) {
-      winston.warn(`Failed login attempt from ${req.ip}. Username: ${req.body.username}`, { stack: err });
+      winston.warn(`Failed login attempt from ${req.ip}. Username: ${JSON.stringify(String(req.body?.username ?? '')).slice(0, 120)}`, { stack: err });
       setTimeout(() => { res.status(401).json({ error: 'Login Failed' }); }, 800);
     }
   });
@@ -219,9 +219,13 @@ function _validateSharedTokenAccess(req, decoded) {
   const playlistItem = shared.lookupPlaylist(decoded.playlistId);
   const mediaPath = decodeURIComponent(req.path).slice(7);
   const mediaPathNorm = mediaPath.replace(/^\/+/, '');
+  const inPlaylist = fp => typeof fp === 'string' && (
+    playlistItem.playlist.includes(fp) ||
+    playlistItem.playlist.includes(fp.replace(/^\/+/, '')) ||
+    playlistItem.playlist.includes('/' + fp.replace(/^\/+/, '')));
   const isAllowedPath =
     req.path === '/api/v1/download/shared' ||
-    req.path === '/api/v1/db/metadata' ||
+    (req.path === '/api/v1/db/metadata' && inPlaylist(req.body?.filepath)) ||
     req.path.startsWith('/album-art/') ||
     playlistItem.playlist.includes(mediaPath) ||
     playlistItem.playlist.includes(mediaPathNorm) ||

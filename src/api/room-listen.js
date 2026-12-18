@@ -49,7 +49,7 @@ export const roomListen = {
     const fp = ctx.item.filepath;
     const sessionId = `room-${ctx.roomId.slice(0, 16)}-${BOOT}`;
     ctx.started = Promise.resolve(lastEnd.get(ctx.roomId))
-      .then((ended) => wrapped.playStart(user, { filePath: fp, sessionId, source: ctx.source, notEventId: ended }))
+      .then((ended) => wrapped.playStart(user, { filePath: fp, sessionId, source: ctx.source, djPick: ctx.item.dj === true, notEventId: ended }))
       .catch((e) => console.debug('[velvet]', e?.message ?? e));
     // A song taken over mid-way, or at 0 while the web player or another room still had it open (it resumes that
     // play), was counted where it started.

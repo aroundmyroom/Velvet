@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { skipProfileFor, applySkipLearning, skipPenalty } from '../autodj/skip-learning.js';
 import winston from 'winston';
 import Joi from 'joi';
 import path from 'node:path';
@@ -362,11 +363,11 @@ function parseSearchQuery(raw) {
     // Skip tokens that contain no alphanumeric characters — the FTS5 unicode61
     // tokenizer strips them to nothing, producing an empty phrase query that
     // causes a 500 (e.g. "&", "-", "–" entered literally).
-    if (!/[a-zA-Z0-9]/.test(t)) continue;
+    if (!/[\p{L}\p{N}]/u.test(t)) continue;
     if (t.startsWith('-') && t.length > 1) {
       // -word prefix → explicit negative term (must still contain alnum chars)
       const neg = t.slice(1);
-      if (/[a-zA-Z0-9]/.test(neg)) negativeTerms.push(neg);
+      if (/[\p{L}\p{N}]/u.test(neg)) negativeTerms.push(neg);
     } else {
       positiveTerms.push(t);
     }
@@ -1026,10 +1027,14 @@ export function setup(velvet) {
       // Admin-approved genre families ride along for the client's genre score;
       // absent (as before) until a rule exists — see util/genre-family-cache.js.
       const families = genreFamilyResolver();
-      return res.json({ songs: pool.songs.map(s => {
+      // Learned from skips: songs skipped twice lately drop out, the rest carry a penalty for the client's score
+      const skips = req.body.learnSkips === false ? null : skipProfileFor(req.user.username);
+      return res.json({ songs: applySkipLearning(pool.songs, skips).map(s => {
         const o = renderMetadataObj(s);
         const f = families?.resolve(s);
         if (f) o.metadata['genre-family'] = f.family;
+        const p = skips ? skipPenalty({ hash: s.hash, artist: s.artist || s.album_artist, genre: s.genre }, skips) : 0;
+        if (p > 0) o.metadata['skip-penalty'] = p;
         return o;
       }) });
     }
