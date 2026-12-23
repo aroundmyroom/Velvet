@@ -682,7 +682,7 @@ small local window for instant boot, then lazy-loads the rest from here.
 | `POST` | `/api/v1/admin/config/write-logs` | `{ writeLogs: bool }` | Toggle writing logs to disk. |
 | `POST` | `/api/v1/admin/config/log-retention` | `{ logRetention: "1d"\|"3d"\|"7d"\|"14d"\|"30d" }` | How long log files are kept. |
 | `POST` | `/api/v1/admin/config/max-request-size` | `{ maxRequestSize: "50MB" }` | Set max request body size. |
-| `POST` | `/api/v1/admin/config/theme` | `{ ui: "velvet"\|"velvet-dark"\|"velvet-light" }` | Set the default theme. |
+| `POST` | `/api/v1/admin/config/theme` | `{ ui: "velvet"\|"velvet-dark"\|"velvet-light"\|"velvet-hc"\|"velvet-cb" }` | Set the default theme. |
 | `POST` | `/api/v1/admin/config/skin` | `{ skin: "goud"\|"" }` | Set the default skin (`""` = none). The skin must exist; see [skins.md](skins.md). 400 for an unknown skin. |
 
 ---
@@ -696,6 +696,7 @@ small local window for instant boot, then lazy-loads the rest from here.
 | `DELETE` | `/api/v1/admin/directory` | `{ vpath }` | Remove a library. |
 | `PATCH` | `/api/v1/admin/directory/flags` | `{ vpath, albumsOnly?, allowRecordDelete?, dlnaEnabled?, artistsOn? }` (at least one) | Update per-folder flags. `allowRecordDelete` is for recordings/YouTube folders, `albumsOnly`/`dlnaEnabled` for music/audio-book folders, `artistsOn` for any non-excluded folder (changing it rebuilds the artist index). Returns `{}`. *(Velvet)* |
 | `PATCH` | `/api/v1/admin/directory/type` | `{ vpath, type: "music"\|"audio-books"\|"recordings"\|"youtube"\|"excluded" }` | Change a folder's type. Setting `excluded` starts a scan of the parent so its rows are purged. *(Velvet)* |
+| `PATCH` | `/api/v1/admin/directory/name` | `{ vpath, name }` | Rename a folder. Library rows, playlists, shared playlists, queues, smart playlists, Auto-DJ folder choices and user access move to the new name; the server restarts. `409` when the name is taken or a scan is running. *(Velvet)* |
 | `PATCH` | `/api/v1/admin/directory/root` | `{ vpath, root }` | Change a folder's disk path. Returns `{ restartRequired: true }`. *(Velvet)* |
 | `PATCH` | `/api/v1/admin/directory/users` | `{ vpath, users[] }` | Set which users can see a folder. *(Velvet)* |
 
@@ -732,8 +733,9 @@ small local window for instant boot, then lazy-loads the rest from here.
 | `POST` | `/api/v1/admin/db/scan/clear-state` | — | Forget all saved scan-resume state. *(Velvet)* |
 | `GET` | `/api/v1/admin/db/scan/stats` | — | Library totals (tracks, albums, waveform count, …). |
 | `GET` | `/api/v1/admin/db/scan/progress` | — | Per-library scan progress. Returns `[{ vpath, pct, scanned, expected, currentFile }]`. *(Velvet)* |
-| `GET` | `/api/v1/admin/db/scan-errors` | — | List scan errors (files the scanner could not process). |
+| `GET` | `/api/v1/admin/db/scan-errors` | `?limit=` | List scan errors (files the scanner could not process). Returns `{ errors, total, typeTotals }`; `typeTotals` counts every error per category. |
 | `DELETE` | `/api/v1/admin/db/scan-errors` | — | Clear all scan errors. |
+| `GET` | `/api/v1/admin/db/scan-errors/export` | `?type=parse\|art\|cue\|insert\|other&format=csv\|json` | Download every scan error (no limit) as an attachment. No `type` = all categories; `format` defaults to `csv`. The session cookie is accepted, so a plain download link works. *(Velvet)* |
 | `GET` | `/api/v1/admin/db/scan-errors/count` | — | Returns `{ count }` of current scan errors. |
 | `POST` | `/api/v1/admin/db/scan-errors/fix` | — | Attempt to re-process all scan-errored files. |
 | `POST` | `/api/v1/admin/db/params/scan-interval` | `{ scanInterval }` | Scheduled rescan interval in hours (0 = disabled). Returns `{ nextScanAt }`. |

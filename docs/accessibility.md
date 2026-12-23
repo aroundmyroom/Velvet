@@ -70,8 +70,10 @@ Notes:
 
 ## Themes & contrast
 
-Five themes are available from the sidebar switcher: **Velvet** (default), **Dark**,
-**Light**, **High contrast**, and **Colourblind** (a colourblind-safe palette). The choice persists per user.
+Five themes are available from the sidebar: **Velvet** (default), **Dark**,
+**Light**, **High contrast**, and **Colourblind** (a colourblind-safe palette). The sidebar shows the current
+theme on one row; click it to open the five choices. The choice persists per user. The admin panel has the
+same five themes, and an admin can make any of them the default for new users (Admin → Settings).
 
 - **WCAG AA** — normal text meets the 4.5:1 contrast minimum in Velvet, Dark and
   Light. **High contrast** pushes well past AAA (pure black/white). **Colourblind**

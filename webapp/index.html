@@ -13,7 +13,7 @@
   <script defer src="../assets/js/lib/butterchurn.min.js"></script>
   <script defer src="../assets/js/lib/audiomotion-analyzer.js"></script>
   <script defer src="../assets/js/lib/qr.js"></script>
-  <link rel="stylesheet" href="/style.css?v=0.10.13-87b307e6">
+  <link rel="stylesheet" href="/style.css?v=0.10.14-1bfbaf32">
   <script src="/assets/js/lib/simplewebauthn-browser.js"></script>
   <script src="/assets/js/i18n.js"></script>
 </head>
@@ -27,7 +27,7 @@
       <h1>Velvet</h1>
       <p data-i18n="player.login.tagline">a music server — evolved.</p>
       <p data-i18n="player.login.tagline2">Enter the danger zone.</p>
-      <p id="login-version" class="login-version-tag">v0.10.13</p>
+      <p id="login-version" class="login-version-tag">v0.10.14</p>
     </div>
     <form id="login-form">
       <label class="field-label" for="l-user" data-i18n="player.login.username">Username</label>
@@ -419,6 +419,11 @@
       <div id="sidebar-clock" class="sidebar-clock"></div>
     </div>
 
+    <details id="theme-pick" class="theme-pick">
+    <summary class="theme-pick-sum" data-i18n="player.theme.pickTitle" data-i18n-attr="title" title="Theme">
+      <span class="theme-pick-cur"></span>
+      <svg class="theme-pick-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6,9 12,15 18,9"/></svg>
+    </summary>
     <div id="theme-seg" class="theme-seg">
       <button class="theme-seg-btn" data-theme="velvet">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
@@ -441,6 +446,7 @@
         <span data-i18n="player.theme.colorblind">Colourblind</span>
       </button>
     </div>
+    </details>
 
     <div class="sidebar-scroll">
 
@@ -1124,7 +1130,7 @@
 
 <div id="tip-box"></div>
 <script src="/assets/js/player-locale.js"></script>
-  <script src="/app.js?v=0.10.13-8a2176c6"></script>
+  <script src="/app.js?v=0.10.14-6504dc2d"></script>
 
 </body>
 </html>

@@ -96,6 +96,24 @@ function _updateTagsInDb(pathInfo, body, absPath) {
   } catch (e) { console.debug('[velvet]', e?.message ?? e); }
 }
 
+const SCAN_ERROR_CSV_COLS = ['vpath', 'filepath', 'error_type', 'error_msg', 'count', 'first_seen', 'last_seen', 'fixed_at', 'fix_action', 'confirmed_at', 'file_in_db'];
+const SCAN_ERROR_TS_COLS = new Set(['first_seen', 'last_seen', 'fixed_at', 'confirmed_at']);
+function _csvCell(v) {
+  let s = v == null ? '' : String(v);
+  // A leading = + - @ would run as a formula when the file is opened in a spreadsheet
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\r\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s;
+}
+function scanErrorsCsv(rows) {
+  const lines = [SCAN_ERROR_CSV_COLS.join(',')];
+  for (const r of rows) {
+    lines.push(SCAN_ERROR_CSV_COLS.map(c =>
+      _csvCell(SCAN_ERROR_TS_COLS.has(c) && r[c] ? new Date(r[c] * 1000).toISOString() : r[c])
+    ).join(','));
+  }
+  return '\ufeff' + lines.join('\r\n') + '\r\n';
+}
+
 // ── Helpers for /api/v1/admin/db/scan-errors/fix ──────────────────────────────
 
 /** Throw-able HTTP error with a status code */
@@ -607,6 +625,19 @@ export function setup(velvet) {
     res.json({ restartRequired: true });
   });
 
+  // PATCH /api/v1/admin/directory/name — rename a folder; library rows, playlists and settings follow
+  velvet.patch("/api/v1/admin/directory/name", async (req, res) => {
+    const schema = Joi.object({
+      vpath: VPATH_SCHEMA.required(),
+      name: VPATH_SCHEMA.trim().max(100).required(),
+    });
+    const { vpath, name } = joiValidate(schema, req.body).value;
+    if (name === vpath) return res.json({});
+    if (dbQueue.getScanningVpaths().length) throw new WebError('A scan is running — try again when it has finished', 409);
+    await admin.renameDirectory(vpath, name);
+    res.json({});
+  });
+
   // PATCH /api/v1/admin/directory/users — set which users have access to a folder
   velvet.patch("/api/v1/admin/directory/users", async (req, res) => {
     const schema = Joi.object({
@@ -725,6 +756,23 @@ export function setup(velvet) {
   velvet.delete('/api/v1/admin/db/scan-errors', (req, res) => {
     db.clearScanErrors();
     res.json({});
+  });
+
+  velvet.get('/api/v1/admin/db/scan-errors/export', (req, res) => {
+    const { type, format } = joiValidate(Joi.object({
+      type: Joi.string().pattern(/^[a-z_]{1,20}$/).allow(''),
+      format: Joi.string().valid('csv', 'json').default('csv'),
+    }), req.query).value;
+    const rows = db.getScanErrorsForExport(type || null);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const base = `velvet-scan-errors${type ? '-' + type : ''}-${stamp}`;
+    if (format === 'json') {
+      res.setHeader('Content-Disposition', `attachment; filename="${base}.json"`);
+      return res.json(rows);
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${base}.csv"`);
+    res.send(scanErrorsCsv(rows));
   });
 
   velvet.get('/api/v1/admin/db/scan-errors/count', (req, res) => {
@@ -1049,7 +1097,7 @@ export function setup(velvet) {
   });
 
   velvet.post("/api/v1/admin/config/theme", async (req, res) => {
-    const schema = Joi.object({ ui: Joi.string().valid('velvet', 'velvet-dark', 'velvet-light').required() });
+    const schema = Joi.object({ ui: Joi.string().valid('velvet', 'velvet-dark', 'velvet-light', 'velvet-hc', 'velvet-cb').required() });
     joiValidate(schema, req.body);
     await admin.editUi(req.body.ui);
     res.json({});

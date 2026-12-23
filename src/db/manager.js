@@ -62,6 +62,7 @@ export function getStaleFileHashes(vpath, scanId) { return backend.getStaleFileH
 export function removeStaleFiles(vpath, scanId) { return backend.removeStaleFiles(vpath, scanId); }
 export function clearScanIds(vpath) { return backend.clearScanIds(vpath); }
 export function removeFilesByVpath(vpath) { return backend.removeFilesByVpath(vpath); }
+export function renameVpath(from, to) { return backend.renameVpath(from, to); }
 export function removeFilesByPrefix(vpath, prefix) { return backend.removeFilesByPrefix(vpath, prefix); }
 export function countFilesByVpath(vpath) { return backend.countFilesByVpath(vpath); }
 export function countFilesByVpaths(vpaths, includeFilepathPrefixes) { return backend.countFilesByVpaths(vpaths, includeFilepathPrefixes); }
@@ -193,6 +194,7 @@ export function removeEternalSharedPlaylists() { return backend.removeEternalSha
 // Scan Error Audit
 export function insertScanError(guid, filepath, vpath, errorType, errorMsg, stack) { return backend.insertScanError(guid, filepath, vpath, errorType, errorMsg, stack); }
 export function getScanErrors(limit) { return backend.getScanErrors(limit); }
+export function getScanErrorsForExport(type) { return backend.getScanErrorsForExport(type); }
 export function getScanErrorByGuid(guid) { return backend.getScanErrorByGuid(guid); }
 export function clearScanErrors() { return backend.clearScanErrors(); }
 export function pruneScanErrors(retentionHours) { return backend.pruneScanErrors(retentionHours); }

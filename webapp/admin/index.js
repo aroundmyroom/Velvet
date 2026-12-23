@@ -806,6 +806,7 @@ const scanErrorsView = Vue.component('scan-errors-view', {
     return {
       errors:          [],
       total:           0,
+      typeTotals:      {},
       loading:         false,
       loaded:          false,
       expandedRow:     null,
@@ -843,6 +844,7 @@ const scanErrorsView = Vue.component('scan-errors-view', {
         ]);
         this.errors = errRes.data.errors;
         this.total  = errRes.data.total;
+        this.typeTotals = errRes.data.typeTotals || {};
         this.loaded = true;
         if (paramRes.data.scanErrorRetentionHours) {
           this.retentionHours = paramRes.data.scanErrorRetentionHours;
@@ -872,6 +874,7 @@ const scanErrorsView = Vue.component('scan-errors-view', {
         await API.axios({ method: 'DELETE', url: `${API.url()}/api/v1/admin/db/scan-errors` });
         this.errors = [];
         this.total  = 0;
+        this.typeTotals = {};
         this.typeFilter = null;
         const badge = document.getElementById('scan-errors-badge');
         if (badge) badge.style.display = 'none';
@@ -895,6 +898,11 @@ const scanErrorsView = Vue.component('scan-errors-view', {
       } finally {
         this.savingRetention = false;
       }
+    },
+    exportUrl(type, format) {
+      const q = new URLSearchParams({ format });
+      if (type) q.set('type', type);
+      return `${API.url()}/api/v1/admin/db/scan-errors/export?${q}`;
     },
     toggleRow(guid) {
       this.expandedRow = this.expandedRow === guid ? null : guid;
@@ -1058,6 +1066,17 @@ const scanErrorsView = Vue.component('scan-errors-view', {
                         <svg v-else class="se-spin" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
                         {{loading ? t('admin.scanErrors.btnLoading') : t('admin.scanErrors.btnRefresh')}}
                       </button>
+                      <details class="se-export" v-if="total > 0">
+                        <summary class="btn-flat btn-small">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                          {{ t('admin.scanErrors.btnExport') }}
+                        </summary>
+                        <div class="se-export-menu">
+                          <a :href="exportUrl('', 'csv')" download>{{ t('admin.scanErrors.exportAll') }} <span class="se-export-n">{{ total.toLocaleString() }}</span></a>
+                          <a v-for="(n, ty) in typeTotals" :key="ty" :href="exportUrl(ty, 'csv')" download>{{ typeLabel(ty) }} <span class="se-export-n">{{ n.toLocaleString() }}</span></a>
+                          <a class="se-export-json" :href="exportUrl('', 'json')" download>{{ t('admin.scanErrors.exportJson') }}</a>
+                        </div>
+                      </details>
                       <button class="btn btn-small red" @click="confirmClear" v-if="errors.length > 0">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
                         {{ t('admin.scanErrors.btnClearAll') }}
@@ -1543,7 +1562,7 @@ const foldersView = Vue.component('folders-view', {
             <div class="input-field">
               <label for="add-directory-name">{{ t('admin.folders.labelAlias') }} <span style="color:var(--t3);font-weight:400;">{{ t('admin.folders.aliasSuffix') }}</span></label>
               <input
-                pattern="[a-zA-Z0-9-]+"
+                maxlength="100"
                 v-model="dirName"
                 id="add-directory-name" required type="text"
                 :placeholder="t('admin.folders.aliasPlaceholder')" />
@@ -1821,6 +1840,13 @@ const foldersView = Vue.component('folders-view', {
               <div v-if="editingFolder === k"
                    style="margin-top:6px;padding:14px;border-radius:var(--r);background:var(--card);border:1px solid var(--border);display:flex;flex-direction:column;gap:12px;">
 
+                <!-- Name -->
+                <div>
+                  <label style="font-size:12px;font-weight:600;color:var(--t2);display:block;margin-bottom:4px;">{{ t('admin.folders.editLabelName') }}</label>
+                  <input v-model="editForm.name" type="text" maxlength="100" class="settings-select" style="width:100%;font-size:.85rem;" />
+                  <small style="color:var(--t3);font-size:.78rem;">{{ t('admin.folders.editNameHint') }}</small>
+                </div>
+
                 <!-- Path -->
                 <div>
                   <label style="font-size:12px;font-weight:600;color:var(--t2);display:block;margin-bottom:4px;">{{ t('admin.folders.editLabelPath') }}</label>
@@ -1974,13 +2000,8 @@ const foldersView = Vue.component('folders-view', {
         this.makeVPath(parentPath);
       },
       makeVPath(dir) {
-        const newName = dir.split(/[\\/]/).pop().toLowerCase().replaceAll(' ', '-').replaceAll(/[^a-zA-Z0-9-]/g, "");
-        
-        // Note: vpath uniqueness validation handled server-side
-
-        this.dirName = newName;
-        this.$nextTick(() => {
-        });
+        // Default to the folder's own name; the server rejects only slashes and control characters
+        this.dirName = dir.split(/[\\/]/).filter(Boolean).pop()?.replaceAll(/[\x00-\x1F\x7F]/g, '').trim().slice(0, 100) || '';
       },
       maybeResetForm: function() {
         if (this.dirName === '' && this.folder.value === '') {
@@ -1992,6 +2013,7 @@ const foldersView = Vue.component('folders-view', {
         modVM.openModal();
       },
       submitForm: async function () {
+        this.dirName = (this.dirName || '').trim();
         if (ADMINDATA.folders[this.dirName]) {
           iziToast.warn({
             title: this.t('admin.folders.toastAlreadyInUse'),
@@ -2157,6 +2179,7 @@ const foldersView = Vue.component('folders-view', {
         const folder = ADMINDATA.folders[vpath];
         const currentUsers = (this.directories_users[vpath] || []).slice();
         this.editForm = {
+          name: vpath,
           root: folder.root || '',
           isRecording: folder.type === 'recordings' || (folder.type === 'youtube' && folder.allowRecordDelete),
           isYoutube: folder.type === 'youtube' || (folder.type === 'recordings' && folder.allowRecordDelete),
@@ -2252,12 +2275,44 @@ const foldersView = Vue.component('folders-view', {
           }
         }
 
-        if (errors.length === 0) {
+        const newName = (this.editForm.name || '').trim();
+        if (errors.length === 0 && newName && newName !== vpath) {
+          this.renameFolder(vpath, newName);
+        } else if (errors.length === 0) {
           iziToast.success({ title: this.t('admin.folders.toastFolderUpdated'), position: 'topCenter', timeout: 2500 });
           this.editingFolder = null;
         } else if (errors.length < 3) {
           iziToast.warning({ title: this.t('admin.folders.toastSomeChangesFailed', { fields: errors.join(', ') }), position: 'topCenter', timeout: 4000 });
         }
+      },
+      renameFolder: function(vpath, newName) {
+        if (/[\/\\]/.test(newName) || ADMINDATA.folders[newName]) {
+          iziToast.error({ title: this.t('admin.folders.toastRenameInvalid'), position: 'topCenter', timeout: 4000 });
+          return;
+        }
+        adminConfirm(
+          this.t('admin.folders.confirmRenameTitle', { from: _esc(vpath), to: _esc(newName) }),
+          this.t('admin.folders.confirmRenameMsg'),
+          this.t('admin.folders.confirmRenameLabel'),
+          async () => {
+            try {
+              await API.axios({ method: 'PATCH', url: `${API.url()}/api/v1/admin/directory/name`, data: { vpath, name: newName } });
+            } catch (err) {
+              iziToast.error({ title: this.t('admin.folders.toastRenameFailed', { error: err?.response?.data?.error || '' }), position: 'topCenter', timeout: 5000 });
+              return;
+            }
+            const folders = {};
+            for (const [k, f] of Object.entries(ADMINDATA.folders)) folders[k === vpath ? newName : k] = f;
+            for (const k of Object.keys(ADMINDATA.folders)) Vue.delete(ADMINDATA.folders, k);
+            for (const [k, f] of Object.entries(folders)) Vue.set(ADMINDATA.folders, k, f);
+            Object.values(ADMINDATA.users).forEach(user => {
+              if (user.vpaths?.includes(vpath)) Vue.set(user, 'vpaths', user.vpaths.map(v => v === vpath ? newName : v));
+            });
+            ADMINDATA.usersUpdated.ts = Date.now();
+            this.editingFolder = null;
+            iziToast.warning({ title: this.t('admin.folders.toastServerRebooting'), position: 'topCenter', timeout: 3500 });
+          }
+        );
       },
       removeFolder: async function(vpath, folder) {
                 adminConfirm(this.t('admin.folders.confirmRemoveTitle', { folder: _esc(folder) }), this.t('admin.folders.confirmRemoveMsg'), this.t('admin.folders.confirmRemoveLabel'), () => {
@@ -2687,6 +2742,8 @@ const advancedView = Vue.component('advanced-view', {
                           <option value="velvet">{{ t('admin.settings.themeVelvetDefault') }}</option>
                           <option value="velvet-dark">{{ t('admin.settings.themeVelvetDark') }}</option>
                           <option value="velvet-light">{{ t('admin.settings.themeVelvetLight') }}</option>
+                          <option value="velvet-hc">{{ t('admin.settings.themeVelvetHc') }}</option>
+                          <option value="velvet-cb">{{ t('admin.settings.themeVelvetCb') }}</option>
                         </select>
                       </td>
                     </tr>

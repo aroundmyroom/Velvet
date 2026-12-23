@@ -88,6 +88,13 @@ Folders are set by key value pairs.  The key is used later to give access to fol
 If this is not set, there are no folders until you add one in the admin panel. Every `root` must exist when Velvet
 starts (folders of type `recordings` and `youtube` are created if missing), or Velvet refuses to boot.
 
+A folder name may contain spaces and capitals (`"Dub Steppers"`); only `/`, `\` and control characters are
+refused. The admin panel suggests the folder's own name when you add one. To change a name later, use **Edit →
+Name** in Admin → Directories (or `PATCH /api/v1/admin/directory/name`): Velvet moves the library rows,
+playlists, shared playlists, queues, smart playlists, Auto-DJ folder choices and user access to the new name and
+restarts, so nothing is rescanned. Do not rename a key by hand in this file — the database would still use the
+old name.
+
 ### Folder types
 
 Each folder entry supports an optional `type` key:

@@ -37,7 +37,7 @@ describe('meter and waveform colours are cached (P061)', () => {
     let reads = 0;
     const vars = { '--primary': ' #8b5cf6', '--accent': '#ec4899 ' };
     const classes = new Set();
-    const ctx = loadFns(['_themeColorCache', '_themeColors', '_resetAlbumArtTheme', '_THEME_CLASSES', 'applyTheme'], {
+    const ctx = loadFns(['_themeColorCache', '_themeColors', '_resetAlbumArtTheme', '_THEME_CLASSES', 'applyTheme', '_syncThemePick'], {
       getComputedStyle: () => { reads++; return { getPropertyValue: n => vars[n] || '' }; },
       document: {
         documentElement: {
@@ -45,6 +45,7 @@ describe('meter and waveform colours are cached (P061)', () => {
           style: { removeProperty() {} },
         },
         querySelectorAll: () => [],
+        querySelector: () => null,
       },
       requestAnimationFrame() {},
       _updateBadgeFg() {}, _drawWaveform() {},

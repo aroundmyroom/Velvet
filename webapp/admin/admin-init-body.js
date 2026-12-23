@@ -1,13 +1,17 @@
 // ── Global helpers used by the Vue app (index.js) ─────────────────────────────
 
+var THEME_CLASSES = ['dark', 'light', 'hc', 'cb'];
 function applyTheme(theme) {
-  document.documentElement.classList.remove('dark', 'light');
-  if (theme === 'dark')  document.documentElement.classList.add('dark');
-  if (theme === 'light') document.documentElement.classList.add('light');
+  document.documentElement.classList.remove.apply(document.documentElement.classList, THEME_CLASSES);
+  if (THEME_CLASSES.indexOf(theme) !== -1) document.documentElement.classList.add(theme);
   localStorage.setItem('ms2_theme', theme);
+  var active = null;
   document.querySelectorAll('.theme-seg-btn').forEach(function(btn) {
     btn.classList.toggle('active', btn.dataset.theme === theme);
+    if (btn.dataset.theme === theme) active = btn;
   });
+  var cur = document.querySelector('#theme-pick .theme-pick-cur');
+  if (cur && active) cur.innerHTML = active.innerHTML;
 }
 
 function toggleSideMenu() {
@@ -44,7 +48,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
   // Theme toggle buttons (may be Vue-rendered, so wired after DOMContentLoaded)
   document.querySelectorAll('.theme-seg-btn').forEach(function(btn) {
-    btn.addEventListener('click', function() { applyTheme(btn.dataset.theme); });
+    btn.addEventListener('click', function() {
+      applyTheme(btn.dataset.theme);
+      document.getElementById('theme-pick').removeAttribute('open');
+    });
   });
   applyTheme(localStorage.getItem('ms2_theme') || 'velvet');
 

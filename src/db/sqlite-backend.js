@@ -1381,6 +1381,64 @@ export function removeFilesByVpath(vpath) {
   _s.ftsRebuild.run();
 }
 
+// Exact folder names are swapped only under keys that hold folder names (a genre
+// can share a folder's name); "Old/..." paths are swapped everywhere.
+function _swapVpath(v, from, to, exact) {
+  if (typeof v === 'string') {
+    if (exact && v === from) return to;
+    return v.startsWith(from + '/') ? to + v.slice(from.length) : v;
+  }
+  if (Array.isArray(v)) return v.map(x => _swapVpath(x, from, to, exact));
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [_swapVpath(k, from, to, false), _swapVpath(x, from, to, exact || /vpath/i.test(k))]));
+  }
+  return v;
+}
+function _swapVpathText(text, from, to, exact) {
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { return _swapVpath(text, from, to, exact); }
+  if (!parsed || typeof parsed !== 'object') return text;
+  return JSON.stringify(_swapVpath(parsed, from, to, exact));
+}
+function _swapVpathPrefs(text, from, to) {
+  const prefs = JSON.parse(text);
+  for (const [k, v] of Object.entries(prefs)) {
+    if (typeof v === 'string') prefs[k] = _swapVpathText(v, from, to, /vpath/i.test(k));
+  }
+  return JSON.stringify(prefs);
+}
+
+function _rewriteRows(table, col, from, rewrite) {
+  const upd = db.prepare(`UPDATE ${table} SET ${col} = ? WHERE rowid = ?`);
+  for (const r of db.prepare(`SELECT rowid AS rid, ${col} AS v FROM ${table} WHERE instr(${col}, ?) > 0`).all(from)) {
+    const next = rewrite(r.v);
+    if (next !== r.v) upd.run(next, r.rid);
+  }
+}
+
+export function renameVpath(from, to) {
+  const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name));
+  const n = from.length;
+  const jsonCols = [
+    ['shared_playlists', 'playlist', false], ['user_settings', 'queue', false], ['smart_playlists', 'filters', false],
+    ['sp_generated_playlists', 'tracks', false], ['artists_normalized', 'vpaths_json', true],
+  ];
+  db.exec('BEGIN');
+  try {
+    for (const t of ['files', 'folders', 'scan_errors', 'scan_runs', 'radio_schedules', 'album_art_workshop', 'album_art_shelf', 'ai_library_notes']) {
+      if (tables.has(t)) db.prepare(`UPDATE ${t} SET vpath = ? WHERE vpath = ?`).run(to, from);
+    }
+    db.prepare('UPDATE playlists SET filepath = ? || substr(filepath, ?) WHERE substr(filepath, 1, ?) = ?').run(to + '/', n + 2, n + 1, from + '/');
+    if (tables.has('ai_library_notes')) db.prepare('UPDATE ai_library_notes SET key = ? || substr(key, ?) WHERE substr(key, 1, ?) = ?').run(to + '/', n + 2, n + 1, from + '/');
+    if (tables.has('album_art_workshop')) db.prepare('UPDATE album_art_workshop SET album_key = ? || substr(album_key, ?) WHERE substr(album_key, 1, ?) = ?').run(to + '|', n + 2, n + 1, from + '|');
+    for (const [t, col, exact] of jsonCols) {
+      if (tables.has(t)) _rewriteRows(t, col, from, v => _swapVpathText(v, from, to, exact));
+    }
+    _rewriteRows('user_settings', 'prefs', from, v => _swapVpathPrefs(v, from, to));
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
 export function removeFilesByPrefix(vpath, prefix) {
   const escaped = prefix.replaceAll(/[%_\\]/g, String.raw`\$&`);
   db.prepare(String.raw`DELETE FROM files WHERE vpath = ? AND filepath LIKE ? ESCAPE '\'`).run(vpath, escaped + '%');
@@ -3219,7 +3277,21 @@ export function getScanErrors(limit = 500) {
     LIMIT ?
   `).all(limit);
   const total = db.prepare('SELECT COUNT(*) AS cnt FROM scan_errors').get().cnt;
-  return { errors: rows, total };
+  const typeTotals = Object.fromEntries(
+    db.prepare('SELECT error_type, COUNT(*) AS cnt FROM scan_errors GROUP BY error_type').all().map(r => [r.error_type, r.cnt])
+  );
+  return { errors: rows, total, typeTotals };
+}
+
+export function getScanErrorsForExport(type) {
+  return db.prepare(`
+    SELECT se.*,
+      CASE WHEN f.filepath IS NOT NULL THEN 1 ELSE 0 END AS file_in_db
+    FROM scan_errors se
+    LEFT JOIN files f ON f.filepath = se.filepath AND f.vpath = se.vpath
+    ${type ? 'WHERE se.error_type = ?' : ''}
+    ORDER BY se.fixed_at DESC NULLS LAST, se.last_seen DESC
+  `).all(...(type ? [type] : []));
 }
 
 export function getScanErrorByGuid(guid) {

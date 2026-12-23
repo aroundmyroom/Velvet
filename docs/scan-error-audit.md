@@ -62,6 +62,7 @@ The setting is saved to `save/conf/default.json` under `scanOptions.scanErrorRet
 
 ### Controls
 - **Refresh** — reload the error list from the server.
+- **Export** — download the errors as a CSV file: **All errors**, or one category (each entry shows how many errors it holds). **All errors as JSON** gives every column, including the stack trace. The export has no row limit, unlike the list on screen. The CSV opens in any spreadsheet; values that start with `=`, `+`, `-` or `@` get a leading `'` so a spreadsheet never runs them as a formula.
 - **Clear All** — delete the entire error history (confirmation required). Errors will reappear on the next scan if the underlying problems persist.
 - **Keep errors for** dropdown — set retention window (saved immediately).
 
@@ -105,7 +106,8 @@ All scan-error admin endpoints require an admin JWT token (`x-access-token` head
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/v1/admin/db/scan-errors?limit=N` | Return `{ errors: [...], total }` — fixed rows first, then by `last_seen` newest-first. `limit` defaults to 500, max 5000 |
+| `GET` | `/api/v1/admin/db/scan-errors?limit=N` | Return `{ errors: [...], total, typeTotals }` — fixed rows first, then by `last_seen` newest-first. `limit` defaults to 500, max 5000. `typeTotals` counts every error per type, beyond the limit |
+| `GET` | `/api/v1/admin/db/scan-errors/export?type=&format=csv\|json` | Download every error (no limit) as an attachment. `type` picks one category (all when left out); `format` defaults to `csv`. The session cookie is accepted, so a plain link downloads it |
 | `GET` | `/api/v1/admin/db/scan-errors/count` | Return `{count: N}` — actionable errors only |
 | `DELETE` | `/api/v1/admin/db/scan-errors` | Clear all errors |
 | `POST` | `/api/v1/admin/db/scan-errors/fix` | Body `{guid}` — try to fix one error (see above); returns `{ ok, action }` |

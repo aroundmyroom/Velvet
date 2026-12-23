@@ -97,6 +97,28 @@ export async function removeDirectory(vpath) {
   VelvetServer.reboot();
 }
 
+export async function renameDirectory(from, to) {
+  if (!config.program.folders[from]) { throw new WebError(`'${from}' not found`, 404); }
+  if (config.program.folders[to]) { throw new WebError(`'${to}' already exists`, 409); }
+
+  const swap = vpaths => (vpaths || []).map(v => v === from ? to : v);
+  await config.updateConfigFile(c => {
+    if (!c.folders?.[from]) { throw new WebError(`'${from}' not in config`, 404); }
+    c.folders = Object.fromEntries(Object.entries(c.folders).map(([k, f]) => [k === from ? to : k, f]));
+    for (const user of Object.values(c.users || {})) { if (user.vpaths) user.vpaths = swap(user.vpaths); }
+  });
+  db.renameVpath(from, to);
+
+  const folders = config.program.folders;
+  const renamed = Object.entries(folders).map(([k, f]) => [k === from ? to : k, f]);
+  for (const k of Object.keys(folders)) delete folders[k];
+  Object.assign(folders, Object.fromEntries(renamed));
+  for (const user of Object.values(config.program.users)) { if (user.vpaths) user.vpaths = swap(user.vpaths); }
+
+  // The reboot rebuilds every per-folder route and cache under the new name
+  VelvetServer.reboot();
+}
+
 export async function addUser(username, password, admin, vpaths) {
   if (config.program.users[username]) { throw new WebError(`'${username}' already exists`, 409); }
 

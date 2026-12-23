@@ -1,5 +1,5 @@
 'use strict';
-const VELVET_VERSION = '0.10.13';
+const VELVET_VERSION = '0.10.14';
 // ── SERVER IDENTITY GUARD ────────────────────────────────────────────────────
 // Detects when this browser's localStorage belongs to a different Velvet
 // instance (fresh install, IP change, reverse-proxy swap, second server).
@@ -4055,11 +4055,7 @@ function attachSongListEvents(container, songs, opts = {}) {
     });
   });
   container.querySelectorAll('.row-stars').forEach(el => {
-    el.addEventListener('click', e => {
-      e.stopPropagation();
-      const i = Number.parseInt(el.dataset.ci);
-      if (songs[i]) showRatePanel(e.clientX, e.clientY, songs[i]);
-    });
+    _wireDirectStars(el, () => songs[Number.parseInt(el.dataset.ci)]);
   });
 }
 
@@ -4130,6 +4126,41 @@ function showCtxMenu(x, y) {
 function hideCtxMenu() {
   document.getElementById('ctx-menu').classList.add('hidden');
   hideRatePanel();
+}
+
+// Click star N = N stars, click the current rating = clear; hovering previews the rating
+function _starIndex(e, el) {
+  const span = e.target.closest('span');
+  return span && el.contains(span) ? [...el.children].indexOf(span) : -1;
+}
+function _hoverStars(e, el) {
+  const i = _starIndex(e, el);
+  [...el.children].forEach((sp, j) => sp.classList.toggle('s-hov', j <= i));
+}
+function _clickStar(e, el, song) {
+  const i = _starIndex(e, el);
+  if (i < 0 || !song?.filepath || song.isRadio) return;
+  const n = i + 1;
+  const val = n === Math.round((song.rating || 0) / 2) ? null : n * 2;
+  if (el.classList.contains('row-stars')) el.innerHTML = starsHtml(val || 0);
+  _setRating(song, val);
+}
+function _wireDirectStars(el, songOf) {
+  el.addEventListener('mouseover', e => _hoverStars(e, el));
+  el.addEventListener('mouseleave', () => [...el.children].forEach(sp => sp.classList.remove('s-hov')));
+  el.addEventListener('click', e => { e.stopPropagation(); _clickStar(e, el, songOf()); });
+}
+async function _setRating(song, val) {
+  const fp = song.filepath;
+  for (const s of [song, S.curSongs.find(c => c.filepath === fp), S.queue[S.idx]?.filepath === fp ? S.queue[S.idx] : null]) {
+    if (!s) continue;
+    if (val) s.rating = val; else delete s.rating;
+  }
+  document.querySelectorAll('.row-stars[data-ci]').forEach(el => {
+    if (S.curSongs[Number.parseInt(el.dataset.ci)]?.filepath === fp) el.innerHTML = starsHtml(val || 0);
+  });
+  if (S.queue[S.idx]?.filepath === fp) Player.updateBar();
+  await rateSong(fp, val);
 }
 
 function showRatePanel(x, y, song) {
@@ -4251,7 +4282,14 @@ function renderNPModal() {
   // Discogs cover-art section (admin only)
   const _dsEl = document.getElementById('np-discogs-section');
   if (_dsEl) {
-    if (!isRadio && S.isAdmin && S.discogsEnabled && (!s['album-art'] || S.discogsAllowUpdate) && _canWriteVpath(s)) {
+    const _artFixable = !isRadio && S.isAdmin && S.discogsEnabled && (!s['album-art'] || S.discogsAllowUpdate);
+    if (_artFixable && !_canWriteVpath(s)) {
+      // Shown disabled rather than hidden, so an admin on a read-only library knows why it is missing
+      _dsEl.classList.remove('hidden');
+      _dsEl.dataset.songFp = '';
+      _dsEl.innerHTML = `<button class="np-discogs-btn" disabled>${t('player.npArt.searchDiscogs')}</button>`
+        + `<span class="np-discogs-note" style="margin-top:5px;display:block">${t('player.npArt.readOnlyNote')}</span>`;
+    } else if (_artFixable) {
       _dsEl.classList.remove('hidden');
       // Reset if the song changed — don't keep stale search results
       if (_dsEl.dataset.songFp !== (s.filepath || '')) {
@@ -14581,8 +14619,13 @@ function _mountSongVScroll(allSongs, container) {
     if (!s) return;
     if      (e.target.closest('.add-btn'))      { e.stopPropagation(); Player.addSong(s); }
     else if (e.target.closest('.ctx-btn'))      { e.stopPropagation(); S.ctxSong = s; showCtxMenu(e.clientX, e.clientY); }
-    else if (e.target.closest('.row-stars'))    { e.stopPropagation(); showRatePanel(e.clientX, e.clientY, s); }
+    else if (e.target.closest('.row-stars'))    { e.stopPropagation(); _clickStar(e, e.target.closest('.row-stars'), s); }
     else                                          Player.queueAndPlay(s);
+  });
+  wrap.addEventListener('mouseover', e => { const el = e.target.closest('.row-stars'); if (el) _hoverStars(e, el); });
+  wrap.addEventListener('mouseout', e => {
+    const el = e.target.closest('.row-stars');
+    if (el && !el.contains(e.relatedTarget)) [...el.children].forEach(sp => sp.classList.remove('s-hov'));
   });
 
   // Sort bar
@@ -15642,7 +15685,7 @@ function viewApps() {
       <h2>${t('player.apps.title')}</h2>
       <p class="apps-desc">${t('player.apps.desc')}</p>
       <div class="apps-grid">
-        <a class="app-card" href="https://play.google.com/store/apps/details?id=velvet.music" target="_blank" rel="noopener">
+        <a class="app-card" href="https://play.google.com/store/apps/details?id=mstream.music" target="_blank" rel="noopener">
           <svg class="app-card-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M3.18 23.76A1.51 1.51 0 0 1 2 22.36V1.64A1.51 1.51 0 0 1 3.18.24L13.6 12 3.18 23.76zM16.2 9.06l-2.58-2.58L5.8 1.68l8.37 4.83 2.03 2.55zm1.94 1.81L16.2 9.06 14.6 12l1.6 2.94 1.94-1.13a.97.97 0 0 0 0-1.94zM5.8 22.32l7.82-4.8-2.03-2.55-5.79 7.35z"/></svg>
           <div>
             <div class="app-card-title">${t('player.apps.androidTitle')}</div>
@@ -15657,12 +15700,31 @@ function viewApps() {
           </div>
         </a>
       </div>
+      <h3 class="apps-sub-hdr">${t('player.apps.otherTitle')}</h3>
+      <div class="apps-grid">
+        <a class="app-card" href="https://github.com/aroundmyroom/Velvet/blob/main/docs/tizen-tv.md" target="_blank" rel="noopener">
+          <svg class="app-card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <div>
+            <div class="app-card-title">${t('player.apps.tvTitle')}</div>
+            <div class="app-card-sub">${t('player.apps.tvSub')}</div>
+          </div>
+        </a>
+        <a class="app-card" href="https://github.com/Tiritibambix/Sharesonic" target="_blank" rel="noopener">
+          <svg class="app-card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="11" y1="18" x2="13" y2="18"/></svg>
+          <div>
+            <div class="app-card-title">${t('player.apps.sharesonicTitle')}</div>
+            <div class="app-card-sub">${t('player.apps.sharesonicSub')}</div>
+          </div>
+        </a>
+      </div>
+      <p class="apps-desc"><a href="#" id="apps-subsonic-link">${t('player.apps.subsonicNote')}</a></p>
       <div class="apps-qr-section">
         <h3>${t('player.apps.qrTitle')}</h3>
         <p>${t('player.apps.qrDesc')}</p>
         <a class="btn-primary" href="/qr" target="_blank" rel="noopener">${t('player.apps.qrButton')}</a>
       </div>
     </div>`);
+  document.getElementById('apps-subsonic-link').addEventListener('click', e => { e.preventDefault(); viewSubsonic(); });
 }
 
 // ── PLAY HISTORY VIEW ────────────────────────────────────────
@@ -24779,15 +24841,8 @@ document.getElementById('rate-clear').addEventListener('click', async () => {
   await rateSong(fp, null);
 });
 
-// Player stars click (in player bar)
-document.getElementById('player-stars').addEventListener('click', e => {
-  const cur = S.queue[S.idx];
-  if (!cur) return;
-  const rect = document.getElementById('player-stars').getBoundingClientRect();
-  showRatePanel(rect.left, rect.top - 80, cur);
-  S.ctxSong = cur;
-  document.getElementById('rate-panel').dataset.fp = cur.filepath;
-});
+// Player stars (in player bar): rate directly, like the list rows
+_wireDirectStars(document.getElementById('player-stars'), () => S.queue[S.idx]);
 
 // ── EQUALIZER ────────────────────────────────────────────────
 const EQ = (() => {
@@ -26484,6 +26539,7 @@ function applyTheme(theme, persist = true) {
   document.querySelectorAll('.theme-seg-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.theme === theme);
   });
+  _syncThemePick();
   if (persist) { localStorage.setItem(_uKey('theme'), theme); _syncPrefs(); }
   requestAnimationFrame(() => requestAnimationFrame(_updateBadgeFg));
   // Redraw waveform so unplayed-bar colour matches new theme immediately
@@ -26517,8 +26573,17 @@ _osDark.addEventListener('change', e => {
 });
 
 document.querySelectorAll('.theme-seg-btn').forEach(btn => {
-  btn.addEventListener('click', () => applyTheme(btn.dataset.theme));
+  btn.addEventListener('click', () => {
+    applyTheme(btn.dataset.theme);
+    document.getElementById('theme-pick')?.removeAttribute('open');
+  });
 });
+// The folded theme picker shows a copy of the active theme's icon and label
+function _syncThemePick() {
+  const cur = document.querySelector('#theme-pick .theme-pick-cur');
+  const active = document.querySelector('#theme-seg .theme-seg-btn.active') || document.querySelector('#theme-seg .theme-seg-btn');
+  if (cur && active) cur.innerHTML = active.innerHTML;
+}
 
 // ── SKIN ──────────────────────────────────────────────────────
 // A skin is a skin.css loaded after style.css (docs/skins.md). The user's own

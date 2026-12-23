@@ -2,6 +2,5 @@
 // Reads the same key and default as applyTheme() in admin-init-body.js.
 (function() {
   var t = localStorage.getItem('ms2_theme') || 'velvet';
-  if (t === 'dark')  document.documentElement.classList.add('dark');
-  if (t === 'light') document.documentElement.classList.add('light');
+  if (['dark', 'light', 'hc', 'cb'].indexOf(t) !== -1) document.documentElement.classList.add(t);
 })();

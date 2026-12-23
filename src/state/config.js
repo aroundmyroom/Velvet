@@ -248,7 +248,7 @@ const schema = Joi.object({
   sonos: sonosOptions.default(sonosOptions.validate({}).value),
   sendspin: sendspinOptions.default(() => sendspinOptions.validate({}).value),
   extAuth: extAuthOptions.default(extAuthOptions.validate({}).value),
-  ui: Joi.string().valid('velvet', 'velvet-dark', 'velvet-light').default('velvet'),
+  ui: Joi.string().valid('velvet', 'velvet-dark', 'velvet-light', 'velvet-hc', 'velvet-cb').default('velvet'),
   skin: Joi.string().pattern(/^[a-z0-9_-]{1,40}$/).allow('').default(''),
   instanceId: Joi.string().optional(),
 });

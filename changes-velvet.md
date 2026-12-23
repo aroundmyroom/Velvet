@@ -1,3 +1,45 @@
+## v0.10.14 (2026-12-23)
+
+Rename folders, export scan errors, one-click ratings
+
+### Added
+
+- **Rename a folder.** Admin → Directories → **Edit** has a new **Name** field.
+  Renaming keeps everything: the library rows, playlists, shared playlists,
+  queues, smart playlists, Auto-DJ folder choices and user access move to the
+  new name, and Velvet restarts in a few seconds without a rescan. Ratings and
+  play history are keyed by file, so they are untouched. Before, the only way
+  was to remove the folder and add it again. New endpoint:
+  `PATCH /api/v1/admin/directory/name`.
+- **Export scan errors.** Admin → Scan Errors has an **Export** button: all
+  errors as CSV, one category as CSV (each with its count), or everything as
+  JSON. The export has no row limit. New endpoint:
+  `GET /api/v1/admin/db/scan-errors/export?type=&format=csv|json`; the list
+  endpoint now also returns `typeTotals`.
+- **TV and third-party apps on the Apps page**: Velvet TV for Samsung Smart TV,
+  Sharesonic for Android, and a pointer to Subsonic apps.
+
+### Changed
+
+- **Rate a song in one click.** Clicking a star in the player bar or in a song
+  list sets that many stars right away; clicking the current rating clears it.
+  Hovering shows the rating you are about to set. The rating menu in the
+  right-click menu still works.
+- **Folder names keep spaces and capitals.** Adding `/music/Dub Steppers` now
+  suggests `Dub Steppers` instead of `dub-steppers`, and the form accepts
+  spaces (the server always did).
+- **A smaller theme switcher.** The sidebar shows the current theme on one row;
+  click it to pick another. The admin panel now has all five themes (it had
+  three), and the default theme for new users can be any of the five.
+
+### Fixed
+
+- **The Android link on the Apps page** pointed to a Play Store page that does
+  not exist.
+- **Fix Art disappeared on a read-only library.** When Velvet cannot write to
+  the folder, the Now Playing window now shows the button greyed out with
+  "Library is read-only" instead of hiding it.
+
 ## v0.10.13 (2026-12-18)
 
 Auto-DJ learns from skips, live streams in the downloader
