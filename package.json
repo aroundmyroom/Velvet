@@ -34,7 +34,7 @@
     "@anthropic-ai/sdk": "^1.20.0",
     "@lvcabral/node-ssdp": "^4.0.4",
     "@simplewebauthn/browser": "^14.0.0",
-    "@simplewebauthn/server": "^14.1.0",
+    "@simplewebauthn/server": "^14.2.1",
     "archiver": "^8.0.0",
     "axios": "^1.22.0",
     "busboy": "^1.6.0",
