@@ -1,1 +1,0 @@
-function e(e,t,n,r=Math.random()){let i=t[Math.floor(r*t.length)],a=e.findIndex(e=>e.name===i);return a<0?n:a}export{e as t};

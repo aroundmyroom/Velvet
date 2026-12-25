@@ -1,3 +1,34 @@
+## v0.10.15 (2026-12-25)
+
+Fourteen new VoltViz scenes that know what's playing
+
+### Added
+
+- **Fourteen new VoltViz scenes.** VoltViz moves from 0.39.1 to 0.52.1:
+  Nixie Clock, VU Meter 3D, Split Flap, Ink Marbling, Event Horizon, Code
+  Rain, Smoke Rings, Fault Cathedral, Eclipse Rings, Pendulum Wave, Prism
+  Bloom, Arc Loom, Hex Tide and Ferrofluid, at the top of the style list (67
+  styles, was 53). All fourteen are VoltViz's own code (MIT).
+- **VoltViz knows the playing track.** The title, artist, album and cover
+  are handed to VoltViz on start and on every track change. Split Flap
+  announces the song on its departure board, Nixie Clock spells the title,
+  and the cover styles (Blur Image, Background Image, Glitch Background,
+  Vinyl, Halftone Pulse, Kintsugi and others) show the real album art instead
+  of a placeholder. Covers that are extracted on demand follow as soon as
+  they arrive.
+
+### Changed
+
+- **VoltViz: livelier existing scenes.** Upstream gave Fireworks Show
+  reflections over water, Disney Drone Show seven formations, Cymatics Sand
+  Plate a tongue drum, vinyl record and radio dial, Sheet Music two staves and
+  Sungalizer peak hold, and made VU Meter, Data Dashboard, Trails Stream and
+  3D Equalizer respond better to loud music and the beat.
+
+### Dependencies
+
+- VoltViz's own bundled libraries: lucide-react 1.94.0.
+
 ## v0.10.14 (2026-12-23)
 
 Rename folders, export scan errors, one-click ratings

@@ -1,0 +1,1 @@
+function e(e,t,n,r){let i=e.map(e=>typeof e==`string`?e:e.name),a=e=>i.findIndex(t=>t===e),o=a(t);return{views:i,get current(){return n()},get index(){return o},get held(){return i[o]},select(e){let t=a(e);t!==o&&(o=t,r(o,i[o]))}}}function t(e,t,n,r=Math.random()){let i=t[Math.floor(r*t.length)],a=e.findIndex(e=>e.name===i);return a<0?n:a}export{t as n,e as t};

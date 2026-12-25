@@ -1,5 +1,5 @@
 'use strict';
-const VELVET_VERSION = '0.10.14';
+const VELVET_VERSION = '0.10.15';
 // ── SERVER IDENTITY GUARD ────────────────────────────────────────────────────
 // Detects when this browser's localStorage belongs to a different Velvet
 // instance (fresh install, IP change, reverse-proxy swap, second server).
@@ -2089,6 +2089,7 @@ const Player = {
           const nu = artUrl(d.aaFile, 'l');
           thumb.innerHTML = `<img src="${nu}" alt="" loading="lazy" data-err="noart">`;
           VU_NEEDLE.setArt(nu);
+          VIZ.artChanged();
           _applyAlbumArtTheme(nu);
           _TabFav.setSong(s, !audioEl.paused);
           // Refresh queue panel art for this song
@@ -7447,6 +7448,17 @@ const VIZ = (() => {
     return Number.isFinite(b) && b > 0 ? b : null;
   }
 
+  function _vvMeta() {
+    const s = S.queue[S.idx];
+    if (!s) return null;
+    return {
+      title: s.title || s.filepath?.split('/').pop() || '',
+      artist: s.artist || '',
+      album: s.album || '',
+      artwork_url: artUrl(s['album-art'], 'l') || undefined,
+    };
+  }
+
   function _vvReadStored() {
     try { return localStorage.getItem(_uKey('voltviz_style')); } catch { return null; }
   }
@@ -7504,7 +7516,7 @@ const VIZ = (() => {
       _vvFillPicker();
       const stored = _vvReadStored();
       _vvStyleId = _vvStyles.some(v => v.id === stored) ? stored : _vvStyles[0].id;
-      const opts = { container, audioContext: audioCtx, input: analyserNode, bpm: _vvSongBpm() };
+      const opts = { container, audioContext: audioCtx, input: analyserNode, bpm: _vvSongBpm(), metadata: _vvMeta() };
       let inst;
       try {
         inst = await mod.createVoltViz({ ...opts, visualizer: _vvStyleId });
@@ -7869,6 +7881,9 @@ const VIZ = (() => {
     bpmChanged() {
       if (_vvInst) _vvInst.setBpm(_vvSongBpm());
     },
+    artChanged() {
+      if (_vvInst) _vvInst.setMetadata(_vvMeta());
+    },
     openLyrics() {
       vizTopMode = 3;
       this.open();
@@ -7882,7 +7897,10 @@ const VIZ = (() => {
       if (!overlayHidden) {
         if (vizTopMode === 3) fetchAndRenderLyrics();
       }
-      if (_vvInst) _vvInst.setBpm(_vvSongBpm());
+      if (_vvInst) {
+        _vvInst.setBpm(_vvSongBpm());
+        _vvInst.setMetadata(_vvMeta());
+      }
     },
     initAudio()   { ensureAudio(); },
     // Returns a Promise that resolves once the AudioContext is in 'running' state.

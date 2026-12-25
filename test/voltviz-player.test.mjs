@@ -35,6 +35,7 @@ function makeRenderer({ failing = [], pending = {}, createGate = null } = {}) {
       if (failing.includes(opts.visualizer)) throw new Error(`cannot start ${opts.visualizer}`);
       const inst = {
         visualizer: opts.visualizer,
+        metadata: opts.metadata,
         destroyed: false,
         seq: 0,
         // Like the adapter: a request overtaken by a newer one neither mounts nor throws.
@@ -47,6 +48,7 @@ function makeRenderer({ failing = [], pending = {}, createGate = null } = {}) {
         },
         resize() {},
         setBpm() {},
+        setMetadata(m) { inst.metadata = m; },
         destroy() { inst.destroyed = true; },
       };
       created.push(inst);
@@ -65,7 +67,8 @@ function makePlayer(renderer, stored = null) {
   const storage = new Map(stored ? [['qa:voltviz_style', stored]] : []);
   const ctx = {
     VELVET_VERSION: 'test',
-    S: { queue: [{ bpm: 120 }], idx: 0 },
+    S: { queue: [{ bpm: 120, title: 'Song', artist: 'Artist', album: 'Album', 'album-art': 'cover.jpg' }], idx: 0 },
+    artUrl: (f, size) => f ? `/album-art/${f}?compress=${size}` : null,
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) },
     _uKey: k => `qa:${k}`,
     document: { getElementById: id => els[id] ?? null, createElement: () => ({ appendChild() {} }) },
@@ -86,7 +89,7 @@ function makePlayer(renderer, stored = null) {
   vm.runInContext(`${block}
     _vvModPromise = Promise.resolve(__mod);
     this.api = { start: startVoltViz, stop: stopVoltViz, setStyle: _vvSetStyle, step: _vvStep,
-      styleId: () => _vvStyleId, inst: () => _vvInst, setFallback: m => { _vvFallbackMode = m; } };`,
+      styleId: () => _vvStyleId, inst: () => _vvInst, meta: _vvMeta, setFallback: m => { _vvFallbackMode = m; } };`,
   Object.assign(ctx, { __mod: renderer.mod }));
   return { ctx, els, storage, api: ctx.api };
 }
@@ -100,6 +103,18 @@ describe('VoltViz player mode', () => {
     assert.equal(r.created.length, 1);
     p.api.step(-1);
     assert.equal(p.api.styleId(), 'kaleidoscope', 'previous wraps to the last style');
+  });
+
+  it('hands the playing track and its cover to the renderer', async () => {
+    const r = makeRenderer();
+    const p = makePlayer(r);
+    await p.api.start({});
+    assert.deepEqual({ ...r.created[0].metadata },
+      { title: 'Song', artist: 'Artist', album: 'Album', artwork_url: '/album-art/cover.jpg?compress=l' });
+    p.ctx.S.queue = [{ filepath: 'Music/Live/untitled.mp3' }];
+    p.api.inst().setMetadata(p.api.meta());
+    assert.deepEqual({ ...r.created[0].metadata },
+      { title: 'untitled.mp3', artist: '', album: '', artwork_url: undefined });
   });
 
   it('falls back to the default style when the remembered one cannot start', async () => {

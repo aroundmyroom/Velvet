@@ -14,7 +14,7 @@ The mode button cycles through five modes:
 | **Spectrum** | Seven built-in canvas displays (bars, mirror, radial, oscilloscope, waterfall, VU needles, Lissajous) | Click the picture |
 | **AudioMotion** | audioMotion-analyzer with six curated presets | Click the picture |
 | **Lyrics** | Album art with synced lyrics | — |
-| **VoltViz** | 53 WebGL and canvas styles by Sander de Wildt | Previous / next buttons or the style list |
+| **VoltViz** | 67 WebGL and canvas styles by Sander de Wildt | Previous / next buttons or the style list |
 
 ## VoltViz
 
@@ -26,12 +26,24 @@ The mode button cycles through five modes:
 - **What it needs.** Every style runs on WebGL2 or a plain canvas, so all
   of them work in Firefox, Safari and on plain `http://` installs. None of them
   needs WebGPU any more.
-- **Newer 3D scenes** (since VoltViz 0.38): Cymatics Sand Plate, Kintsugi,
-  Caustics Pool, Murmuration, Lamp Theatre, Kinetic Pin-Mirrors and Tesla
-  Coil, plus Liquid Smoke. They are the first entries in the style list. They
-  are the heaviest styles; on a weak GPU, pick a canvas style instead.
-  Psychedelic Skull was removed upstream; a remembered Psychedelic Skull
-  falls back to the first style.
+- **Newest scenes** (VoltViz 0.40–0.52): Nixie Clock, VU Meter 3D, Split
+  Flap, Ink Marbling, Event Horizon, Code Rain, Smoke Rings, Fault Cathedral,
+  Eclipse Rings, Pendulum Wave, Prism Bloom, Arc Loom, Hex Tide and Ferrofluid
+  head the style list, followed by the 3D scenes added in 0.38 (Liquid Smoke,
+  Murmuration, Lamp Theatre, Cymatics Sand Plate, Kintsugi, Caustics Pool,
+  Kinetic Pin-Mirrors, Tesla Coil). They are the heaviest styles; on a weak
+  GPU, pick a canvas style instead.
+- **The playing track.** VoltViz gets the title, artist, album and cover of
+  the playing song, on start and on every track change. Split Flap announces
+  the track on its departure board, Nixie Clock spells the title, and the
+  cover styles (Blur Image, Background Image, Glitch Background, Vinyl,
+  Halftone Pulse, Kintsugi and others) show the real album art. A song
+  without art gets VoltViz's own placeholder cover. Radio streams pass the
+  station's logo through Velvet's radio art proxy, so no request leaves the
+  server's origin.
+- **Upstream settings are not shown.** VoltViz 0.52 added per-style looks,
+  colours and camera views to its own Settings panel. Velvet shows every
+  style with its default look and automatic camera.
 - **Tempo.** For tracks with an analysed BPM (see [bpm-harmonic.md](bpm-harmonic.md))
   the BPM is handed to VoltViz (`bpm` / `setBpm`) and updated on every track
   change; without one it gets `null`. The styles react to the audio itself

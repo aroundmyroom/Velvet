@@ -7,8 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const REPO = 'https://github.com/sanderdw/voltviz';
-// v0.39.1 (upstream publishes no git tags; this is the "0.39.1 (#47)" commit on main)
-const DEFAULT_REF = 'a17ec1d5cac16f66ee636e6e6efce36d53893ad4';
+// tag v0.52.1
+const DEFAULT_REF = 'e9ed5615d6ef0f3b7a98ece8cec96b09e6636259';
 
 const DROPPED = {
   mossball: 'shaders are CC BY-NC 4.0 (non-commercial), incompatible with Velvet\'s GPLv3',
@@ -82,19 +82,6 @@ function patch(dir) {
   replaceOnce(path.join(dir, 'src/audio/host/analyserPool.ts'),
     '          e.node.disconnect();\n          this.entries.delete(k);',
     '          this.input.disconnect(e.node);\n          this.entries.delete(k);');
-
-  // Overlays are React upload/settings UIs that Velvet never renders; unexported they tree-shake away with React.
-  const implDir = path.join(dir, 'src/visualizers/impl');
-  let overlays = 0;
-  for (const f of fs.readdirSync(implDir)) {
-    const file = path.join(implDir, f);
-    const src = fs.readFileSync(file, 'utf8');
-    const out = src
-      .replace(/^export function Overlay\b/m, 'function Overlay')
-      .replace(/^export const Overlay = /m, 'const Overlay = /* @__PURE__ */ ');
-    if (out !== src) { overlays++; fs.writeFileSync(file, out); }
-  }
-  if (!overlays) throw new Error('no visualizer Overlay exports found to strip');
 }
 
 function writeMeta(dir, version) {

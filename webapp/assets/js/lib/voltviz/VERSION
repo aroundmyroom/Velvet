@@ -1,7 +1,7 @@
-0.39.1+a17ec1d
-https://github.com/sanderdw/voltviz/tree/a17ec1d5cac16f66ee636e6e6efce36d53893ad4
+0.52.1+e9ed561
+https://github.com/sanderdw/voltviz/tree/e9ed5615d6ef0f3b7a98ece8cec96b09e6636259
 
-included: 53
+included: 67
 dropped: mossball (shaders are CC BY-NC 4.0 (non-commercial), incompatible with Velvet's GPLv3)
 dropped: flame (shader is CC BY-NC-SA 3.0 (non-commercial), incompatible with Velvet's GPLv3)
 dropped: yourlogo (draws nothing until the user uploads an SVG logo)

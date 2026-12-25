@@ -1,5 +1,6 @@
 import { AudioEngine } from '../src/audio/AudioEngine';
 import { VisualizerHost, type LayerHandle } from '../src/visualizers/runtime/VisualizerHost';
+import type { TrackMetadata } from '../src/types';
 import { META, UPSTREAM_VERSION } from './meta';
 import cssUrl from './voltviz.css?url';
 
@@ -41,9 +42,10 @@ interface Options {
   input: AudioNode;
   visualizer?: string;
   bpm?: number | null;
+  metadata?: TrackMetadata | null;
 }
 
-export async function createVoltViz({ container, audioContext, input, visualizer }: Options) {
+export async function createVoltViz({ container, audioContext, input, visualizer, metadata = null }: Options) {
   await ensureCss();
   // A private tap: tearing down only ever disconnects input -> tap, never the player's other connections.
   const tap = audioContext.createGain();
@@ -63,6 +65,7 @@ export async function createVoltViz({ container, audioContext, input, visualizer
   let current: { id: string; handle: LayerHandle; el: HTMLDivElement } | null = null;
   let seq = 0;
   let destroyed = false;
+  let track = metadata;
 
   async function mount(id: string): Promise<void> {
     const mySeq = ++seq;
@@ -71,7 +74,8 @@ export async function createVoltViz({ container, audioContext, input, visualizer
     const el = document.createElement('div');
     el.className = 'voltviz-layer';
     root.appendChild(el);
-    const handle = host.mount(id, el, factory, SETTINGS, null);
+    const mountedWith = track;
+    const handle = host.mount(id, el, factory, SETTINGS, mountedWith);
     // The host reports a factory that threw as a null instance, not a rejection.
     const inst = await handle.ready;
     if (destroyed || mySeq !== seq || !inst) {
@@ -82,6 +86,7 @@ export async function createVoltViz({ container, audioContext, input, visualizer
     }
     const prev = current;
     current = { id, handle, el };
+    if (track !== mountedWith) handle.setMetadata(track);
     if (prev) {
       prev.handle.dispose();
       prev.el.remove();
@@ -129,6 +134,10 @@ export async function createVoltViz({ container, audioContext, input, visualizer
       });
     },
     setBpm(_bpm: number | null): void {},
+    setMetadata(m: TrackMetadata | null): void {
+      track = m;
+      current?.handle.setMetadata(m);
+    },
     destroy,
   };
 }
