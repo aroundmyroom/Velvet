@@ -280,7 +280,7 @@ function settingsFromConfig() {
     bind: s.bind ?? '0.0.0.0',
     path: s.path ?? '/sendspin',
     discovery: s.discovery !== false,
-    languages: Array.isArray(enabled) && enabled.length ? enabled.slice(0, 12) : ['en'],
+    languages: Array.isArray(enabled) && enabled.length ? enabled.slice(0, 8) : ['en'],
   };
 }
 

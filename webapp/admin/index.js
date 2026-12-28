@@ -4850,6 +4850,7 @@ const roomsView = Vue.component('rooms-view', {
                   <div v-else-if="!d.source.allowed && !d.source.canAllow" class="vr-note">{{ this.t('admin.rooms.source.allowFirst') }}</div>
                   <div v-else-if="!d.source.allowed" class="vr-note">{{ this.t('admin.rooms.source.explain') }}</div>
                   <div v-if="d.source.lastError === 'declined'" class="vr-note">{{ this.t('admin.rooms.source.declined') }}</div>
+                  <div v-if="d.source.lastError === 'unsupported_format'" class="vr-note">{{ this.t('admin.rooms.source.unsupportedFormat') }}</div>
                   <div class="vr-actions">
                     <button v-if="!d.source.allowed && d.source.canAllow" type="button" class="btn-small" @click="setSource(d, true)" :disabled="busy">{{ this.t('admin.rooms.source.btnAllow') }}</button>
                     <button v-if="d.source.roomId" type="button" class="btn-small" @click="stopSource(d)" :disabled="busy">{{ this.t('admin.rooms.source.btnStop') }}</button>

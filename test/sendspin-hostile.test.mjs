@@ -18,8 +18,6 @@ import { TestClient, helloPayload, PLAYER_STATE } from './helpers/sendspin-test-
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 const LOCAL = '127.0.0.1';
-const DEEP = 100_000;
-const deepJson = (leaf = '1') => '{"a":'.repeat(DEEP) + leaf + '}'.repeat(DEEP);
 
 // Any error escaping a socket handler or promise chain would end Velvet; fail the test instead.
 function processGuard(t) {
@@ -206,29 +204,28 @@ test('hostile JSON: goodbye reason and pair-method locations with a non-callable
   await done();
 });
 
-test('client/state sub-objects are reduced to strict shapes; deep nesting and wrong types are dropped', async (t) => {
-  const done = processGuard(t);
-  const dataDir = await tmpDir('sendspin-hostile-state-');
+async function stateClient(t, dataDir) {
   const service = await makeService(t, dataDir);
   const kp = generateStaticKeyPair();
   await service.server.approve(encodeKeyId(kp.publicKey));
   const c = await client(t, service.server.port, { keyPair: kp });
   await c.connect(helloPayload({ supported_roles: ['player@v1', 'controller@v1', 'artwork@v1'] }));
-  const conn = service.server.getClient(c.clientId);
+  return { service, c, conn: service.server.getClient(c.clientId) };
+}
+
+test('client/state: unknown fields are ignored, an oversized artwork channel is scaled down, a seek offset is clamped', async (t) => {
+  const done = processGuard(t);
+  const dataDir = await tmpDir('sendspin-hostile-state-');
+  const { service, c, conn } = await stateClient(t, dataDir);
   assert.ok(conn.hasRole('artwork'));
   const states = [];
-  conn.on('state', (s) => states.push(s));
-
-  sendRawJson(c, `{"type":"client/state","payload":{"available":true,"artwork":${deepJson()}}}`);
-  sendRawJson(c, `{"type":"client/state","payload":{"available":true,"artwork":{"channels":[${deepJson()}]}}}`);
-  sendRawJson(c, `{"type":"client/state","payload":{"available":true,"player":${JSON.stringify(PLAYER_STATE)},"artwork":{"channels":[{"source":"album","format":"jpeg","width":300,"height":300,"x":${deepJson()}},{"source":"artist","format":"gif","width":1,"height":1},{"source":"album","format":"png","width":99999,"height":2}]}}}`);
-  sendRawJson(c, `{"type":"client/command","payload":{"controller":{"command":"seek_relative","offset_ms":1e300,"x":${deepJson()}}}}`);
-  sendRawJson(c, `{"type":"client/command","payload":{"controller":{"command":{"toString":1}}}}`);
-  await c.until(() => states.length >= 3);
-  assert.equal(states[0].roles.artwork, undefined);
-  assert.equal(states[1].roles.artwork.channels[0].source, 'none');
-  assert.deepEqual(states[2].roles.artwork, {
-    channels: [{ source: 'album', format: 'jpeg', width: 300, height: 300 }, { source: 'none' }, { source: 'none' }],
+  conn.on('state', (st) => states.push(st));
+  sendRawJson(c, `{"type":"client/state","payload":{"available":true,"player":${JSON.stringify(PLAYER_STATE)},"artwork":{"channels":[{"source":"album","format":"jpeg","width":300,"height":300,"x":${'{"a":'.repeat(100_000)}1${'}'.repeat(100_000)}},{"source":"none","junk":1},{"source":"album","format":"png","width":8192,"height":2048}]}}}`);
+  sendRawJson(c, '{"type":"client/command","payload":{"controller":{"command":"seek_relative","offset_ms":1e300}}}');
+  sendRawJson(c, '{"type":"client/command","payload":{"controller":{"command":"self_destruct"}}}');
+  await c.until(() => states.length >= 1);
+  assert.deepEqual(states[0].roles.artwork, {
+    channels: [{ source: 'album', format: 'jpeg', width: 300, height: 300 }, { source: 'none' }, { source: 'album', format: 'png', width: 4096, height: 1024 }],
   });
   await new Promise((r) => setTimeout(r, 100));
   assert.ok(conn.isOpen, 'the connection survives');
@@ -238,27 +235,51 @@ test('client/state sub-objects are reduced to strict shapes; deep nesting and wr
   await done();
 });
 
+// spec "Invalid fields": a missing required field, a wrong JSON type or a value outside the fixed set closes.
+for (const [what, text] of [
+  ['an artwork channel with an unknown format', '{"type":"client/state","payload":{"available":true,"artwork":{"channels":[{"source":"artist","format":"gif","width":1,"height":1}]}}}'],
+  ['an artwork object without channels', '{"type":"client/state","payload":{"available":true,"artwork":{}}}'],
+  ['a controller command that is not a string', '{"type":"client/command","payload":{"controller":{"command":{"toString":1}}}}'],
+  ['a volume command without a volume', '{"type":"client/command","payload":{"controller":{"command":"volume"}}}'],
+  ['a client object without a name', '{"type":"client/state","payload":{"available":true,"client":{"supported_commands":[]}}}'],
+]) {
+  test(`client/state and client/command: ${what} closes the connection`, async (t) => {
+    const done = processGuard(t);
+    const { c } = await stateClient(t, await tmpDir('sendspin-hostile-invalid-'));
+    sendRawJson(c, text);
+    assert.equal(await c.closed, 1002);
+    await done();
+  });
+}
+
 test('role-state parsers accept only the spec shapes', () => {
-  assert.equal(parseArtworkState({ channels: [] }), null);
-  assert.equal(parseArtworkState({ channels: Array(5).fill({ source: 'none' }) }), null);
-  assert.equal(parseArtworkState('x'), null);
+  assert.throws(() => parseArtworkState({ channels: [] }));
+  assert.throws(() => parseArtworkState({ channels: Array(5).fill({ source: 'none' }) }));
+  assert.throws(() => parseArtworkState('x'));
+  assert.throws(() => parseArtworkState({ channels: [{ source: 'album', format: 'jpeg', width: 0, height: 10 }] }));
   assert.deepEqual(parseArtworkState({ channels: [{ source: 'none', junk: { a: 1 } }] }), { channels: [{ source: 'none' }] });
-  assert.deepEqual(parseVisualizerState({ types: ['beat', 'evil', 7], rate_max: 30, extra: {} }), { types: ['beat'], rate_max: 30 });
-  assert.equal(parseVisualizerState({ types: ['beat'], rate_max: 0 }), null);
+  assert.deepEqual(parseVisualizerState({ types: ['beat', 'evil'], rate_max: 30, extra: {} }), { types: ['beat'], rate_max: 30 });
+  assert.throws(() => parseVisualizerState({ types: ['beat', 7], rate_max: 30 }));
+  assert.throws(() => parseVisualizerState({ types: ['beat'], rate_max: 0 }));
   assert.throws(() => parseVisualizerState({ types: ['spectrum'], rate_max: 30 }));
   assert.throws(() => parseVisualizerState({ types: ['spectrum'], rate_max: 30, spectrum: 'mel' }));
-  // spec: types the server cannot stream are silently omitted; parameters out of range are not a protocol error.
-  for (const spectrum of [{ n_disp_bins: 100_000, scale: 'mel', f_min: 20, f_max: 16000 }, { n_disp_bins: 16, scale: 'mel', f_min: 20, f_max: 500_000 },
-    { n_disp_bins: 16, scale: 'cubic', f_min: 20, f_max: 16000 }, { n_disp_bins: 16, scale: 'mel', f_min: -1, f_max: 16000 }, {}]) {
+  assert.throws(() => parseVisualizerState({ types: ['spectrum'], rate_max: 30, spectrum: { n_disp_bins: 16, scale: 'cubic', f_min: 20, f_max: 16000 } }));
+  assert.throws(() => parseVisualizerState({ types: ['spectrum'], rate_max: 30, spectrum: { n_disp_bins: 16, scale: 'mel', f_min: -1, f_max: 16000 } }));
+  assert.throws(() => parseVisualizerState({ types: ['spectrum'], rate_max: 30, spectrum: { n_disp_bins: 16, scale: 'mel', f_min: 500, f_max: 500 } }), /f_min/);
+  // spec: types the server cannot stream are silently omitted; bins or frequencies beyond ours are not a protocol error.
+  for (const spectrum of [{ n_disp_bins: 100_000, scale: 'mel', f_min: 20, f_max: 16000 }, { n_disp_bins: 16, scale: 'mel', f_min: 20, f_max: 500_000 }]) {
     assert.deepEqual(parseVisualizerState({ types: ['spectrum', 'beat'], rate_max: 30, spectrum }), { types: ['beat'], rate_max: 30 });
   }
   assert.deepEqual(parseVisualizerState({ types: ['spectrum'], rate_max: 30, spectrum: { n_disp_bins: 16, scale: 'mel', f_min: 20, f_max: 16000, z: 1 } }),
     { types: ['spectrum'], rate_max: 30, spectrum: { n_disp_bins: 16, scale: 'mel', f_min: 20, f_max: 16000 } });
   assert.deepEqual(parseSourceState({ signal: 'present', x: 1 }), { signal: 'present' });
-  assert.equal(parseSourceState({ signal: { toString: 1 } }), null);
-  assert.equal(parseControllerCommand({ command: { toString: 1 } }), null);
-  assert.deepEqual(parseControllerCommand({ command: 'seek_relative', offset_ms: 1e300, volume: '5' }), { command: 'seek_relative' });
-  assert.deepEqual(parseControllerCommand({ command: 'volume', volume: 30, mute: true }), { command: 'volume', volume: 30, mute: true });
+  assert.deepEqual(parseSourceState({ signal: 'absent', name: 'Record\u0007 player' }), { signal: 'absent', name: 'Record player' });
+  assert.throws(() => parseSourceState({ signal: { toString: 1 } }));
+  assert.throws(() => parseControllerCommand({ command: { toString: 1 } }));
+  assert.equal(parseControllerCommand({ command: 'self_destruct' }), null, 'unknown commands are ignored');
+  assert.deepEqual(parseControllerCommand({ command: 'seek_relative', offset_ms: 1e300, volume: '5' }), { command: 'seek_relative', offset_ms: 86_400_000 });
+  assert.throws(() => parseControllerCommand({ command: 'seek', position_ms: 1.5 }));
+  assert.deepEqual(parseControllerCommand({ command: 'volume', volume: 30, mute: true }), { command: 'volume', volume: 30 });
 });
 
 test('untrusted flood: no rooms, no lockout of an approved speaker, known devices capped', async (t) => {

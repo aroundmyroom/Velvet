@@ -4,11 +4,15 @@ import {
   NoiseInitiator, NoiseError, SUITES, encodeMsg1Payload, parseMsg2Payload, packHandshake, unpackHandshake,
 } from './noise.js';
 import { SENTINEL_PSK, SENTINEL_PSK_ID, PSK_CATEGORY, pskId, decodeKeyId, isKeyId } from './keys.js';
+import { producible } from './scheduler.js';
 import { MSG, WireError, Reassembler, fragment, frame, decodeJson, encodeAudioChunk, decodeSourceAudio, SEND_AHEAD_MAX, sameFormat } from './wire.js';
 
 const PROTOCOL_VERSION = 1;
 export const MAX_WS_PAYLOAD = 65535;
 const MAX_CLIENT_HELLO_BYTES = 16384;
+const MAX_HANDSHAKE_TEXT_BYTES = 16384;
+const MAX_LANGUAGES = 8;
+const MAX_LANGUAGE_BYTES = 35;
 const MAX_CLIENT_HELLO_DEPTH = 10;
 const MAX_INBOUND_MESSAGE = 1024 * 1024;
 const MAX_NAME_BYTES = 64;
@@ -21,9 +25,15 @@ const PAIR_METHODS = Object.freeze(['dynamic_pairing_code', 'pairing_psk', 'stat
 const PAIR_FORMATS = Object.freeze(['digits', 'qr_code']);
 const PLAYER_COMMANDS = Object.freeze(['volume', 'mute', 'set_output_delay']);
 const CODECS = Object.freeze(['opus', 'flac', 'pcm']);
+const MAX_CHANNELS = Object.freeze({ opus: 2, flac: 8, pcm: 8 });
 const SOURCE_CODECS = Object.freeze(['flac', 'pcm']);
 
-const DEFAULT_TIMEOUTS = Object.freeze({ handshakeMs: 30_000, helloMs: 30_000, activateFallbackMs: 20_000, pingMs: 30_000, pongMs: 15_000 });
+const DEFAULT_TIMEOUTS = Object.freeze({
+  handshakeMs: 30_000, helloMs: 30_000, activateFallbackMs: 20_000, pingMs: 30_000, pongMs: 15_000, rotateMs: 3_600_000,
+});
+// What we would send while a re-handshake runs is held until the new server/activate; a peer that never answers
+// Noise message 1 must not make us buffer without end (the handshake timeout closes it long before this).
+const MAX_HELD_BYTES = 8 * 1024 * 1024;
 const SUPPORT_REQUIRED = new Set(['player@v1', 'visualizer@v1']);
 const FAMILY_ORDER = ['player', 'controller'];
 const MAX_LOGGED = 80;
@@ -45,6 +55,17 @@ export function cleanText(value, max = MAX_LOGGED) {
   // eslint-disable-next-line no-control-regex
   const s = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?');
   return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
+// spec "plain text": a receiver removes control characters before showing it anywhere.
+export function plainText(value) {
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+}
+
+function serverLanguages(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter((l) => typeof l === 'string' && l.length > 0 && utf8Bytes(l) <= MAX_LANGUAGE_BYTES).slice(0, MAX_LANGUAGES);
 }
 
 function roleFamily(roleId) {
@@ -115,15 +136,19 @@ function plainString(v, maxBytes = MAX_NAME_BYTES) {
   return typeof v === 'string' && utf8Bytes(v) <= maxBytes;
 }
 
-function parseFormat(f) {
-  if (!isObject(f) || !CODECS.includes(f.codec) || !isInt(f.channels, 1, 32) || !isInt(f.sample_rate, 1, 768000)) return null;
-  if (f.codec !== 'opus' && !isInt(f.bit_depth, 1, 64)) return null;
+class ProtocolError extends Error {}
+
+// spec: an unrecognized codec is ignored (null); a recognized one with a missing or out-of-range field closes.
+function parseFormat(f, where) {
+  if (!isObject(f) || typeof f.codec !== 'string') throw new ProtocolError(`${where}: a format needs a codec string`);
+  if (!CODECS.includes(f.codec)) return null;
+  if (!isInt(f.channels, 1, MAX_CHANNELS[f.codec]) || !isInt(f.sample_rate, 1) || !isInt(f.bit_depth)) {
+    throw new ProtocolError(`${where}: invalid ${f.codec} format`);
+  }
   const out = { codec: f.codec, sample_rate: f.sample_rate, channels: f.channels };
-  if (isInt(f.bit_depth, 1, 64)) out.bit_depth = f.bit_depth;
+  if (f.codec !== 'opus') out.bit_depth = f.bit_depth;
   return out;
 }
-
-class ProtocolError extends Error {}
 
 function helloFail(m) {
   throw new ProtocolError(`client/hello: ${m}`);
@@ -140,7 +165,7 @@ function parseDeviceInfo(di) {
   const out = {};
   for (const k of ['product_name', 'manufacturer', 'software_version', 'mac_address']) {
     const v = optional(di, k, plainString, `device_info.${k} must be a string of at most 64 bytes`);
-    if (v !== undefined) out[k] = v;
+    if (v !== undefined) out[k] = plainText(v);
   }
   return out;
 }
@@ -150,7 +175,7 @@ function parsePlayerSupport(ps) {
   if (!Array.isArray(formats) || formats.length === 0 || formats.length > MAX_FORMATS || !isInt(ps.buffer_capacity, 1)) {
     helloFail('player@v1_support needs supported_formats and buffer_capacity');
   }
-  return { supportedFormats: formats.map(parseFormat).filter(Boolean), bufferCapacity: ps.buffer_capacity };
+  return { supportedFormats: formats.map((f) => parseFormat(f, 'player@v1_support')).filter(Boolean), bufferCapacity: ps.buffer_capacity };
 }
 
 function parseVisualizerSupport(vs) {
@@ -158,8 +183,11 @@ function parseVisualizerSupport(vs) {
   return { bufferCapacity: vs.buffer_capacity };
 }
 
+// spec: at most 64 bytes of ASCII 0x21-0x7e other than '"' and '\'.
+const ROLE_ID = /^[\x21\x23-\x5b\x5d-\x7e]{1,64}$/;
+
 function isRoleList(v) {
-  return Array.isArray(v) && v.length <= MAX_ROLES && v.every((r) => typeof r === 'string' && r.length > 0 && r.length <= 64);
+  return Array.isArray(v) && v.length <= MAX_ROLES && v.every((r) => typeof r === 'string' && ROLE_ID.test(r));
 }
 
 export function parseClientHello(payload) {
@@ -173,15 +201,16 @@ export function parseClientHello(payload) {
   const visualizerSupport = supportedRoles.includes('visualizer@v1')
     ? optional(payload, 'visualizer@v1_support', isObject, 'visualizer@v1_support must be an object')
     : undefined;
-  const unpaired = optional(payload, 'unpaired_access', (v) => isObject(v) && typeof v.enabled === 'boolean', 'unpaired_access.enabled must be a boolean');
+  if (!isObject(payload.unpaired_access) || typeof payload.unpaired_access.enabled !== 'boolean') helloFail('unpaired_access.enabled must be a boolean');
+  if (!isObject(payload.supported_pair_methods)) helloFail('supported_pair_methods must be an object');
   return {
-    name: payload.name,
+    name: plainText(payload.name),
     supportedRoles,
     deviceInfo: deviceInfo ? parseDeviceInfo(deviceInfo) : {},
     player: playerSupport ? parsePlayerSupport(playerSupport) : null,
     visualizer: visualizerSupport ? parseVisualizerSupport(visualizerSupport) : null,
-    supportedPairMethods: optional(payload, 'supported_pair_methods', isObject, 'supported_pair_methods must be an object') ?? {},
-    unpairedAccess: unpaired?.enabled ?? false,
+    supportedPairMethods: payload.supported_pair_methods,
+    unpairedAccess: payload.unpaired_access.enabled,
     raw: payload,
   };
 }
@@ -194,7 +223,19 @@ function checkTiming(obj) {
   if (!isInt(obj.output_delay_ms, 0, 5000)) stateFail('output_delay_ms must be 0-5000');
   if (!isInt(obj.min_buffer_ms, 0, 5000)) stateFail('min_buffer_ms must be 0-5000');
   if (!isInt(obj.required_lead_time_ms, 0)) stateFail('required_lead_time_ms must be a non-negative integer');
-  if (!Array.isArray(obj.supported_commands) || obj.supported_commands.length > 32) stateFail('supported_commands must be an array');
+  if (!isStringList(obj.supported_commands)) stateFail('supported_commands must be an array of strings');
+}
+
+function isStringList(v, max = 64) {
+  return Array.isArray(v) && v.length <= max && v.every((x) => typeof x === 'string');
+}
+
+function lenientFormat(f) {
+  try {
+    return parseFormat(f, 'format');
+  } catch {
+    return null;
+  }
 }
 
 export function parsePlayerState(obj, player) {
@@ -205,7 +246,9 @@ export function parsePlayerState(obj, player) {
   if (obj.muted !== undefined && typeof obj.muted !== 'boolean') stateFail('muted must be a boolean');
   if (commands.includes('volume') && obj.volume === undefined) stateFail('volume is required with the volume command');
   if (commands.includes('mute') && obj.muted === undefined) stateFail('muted is required with the mute command');
-  const f = obj.format === undefined ? null : parseFormat(obj.format);
+  if (obj.format !== undefined && !isObject(obj.format)) stateFail('format must be an object');
+  // spec: a format that is not one of supported_formats (or has an unknown codec) is treated as absent, unvalidated.
+  const f = isObject(obj.format) && CODECS.includes(obj.format.codec) ? lenientFormat(obj.format) : null;
   return {
     outputDelayMs: obj.output_delay_ms,
     minBufferMs: obj.min_buffer_ms,
@@ -226,26 +269,49 @@ const SPECTRUM_SCALES = ['mel', 'log', 'lin'];
 const SOURCE_SIGNALS = ['present', 'absent'];
 const MAX_SEEK_OFFSET_MS = 86_400_000;
 
+function roleFail(role, m) {
+  throw new ProtocolError(`client/state ${role}: ${m}`);
+}
+
+// spec: a channel larger than we support gets the largest supported size with the declared aspect ratio.
+function fitArtworkSize(width, height, max = MAX_ARTWORK_SIDE) {
+  const scale = Math.min(1, max / Math.max(width, height));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
 function parseArtworkChannel(ch) {
-  if (!isObject(ch) || !ARTWORK_SOURCES.includes(ch.source) || !ARTWORK_FORMATS.includes(ch.format)
-    || !isInt(ch.width, 1, MAX_ARTWORK_SIDE) || !isInt(ch.height, 1, MAX_ARTWORK_SIDE)) return { source: 'none' };
-  return { source: ch.source, format: ch.format, width: ch.width, height: ch.height };
+  if (!isObject(ch) || ![...ARTWORK_SOURCES, 'none'].includes(ch.source)) roleFail('artwork', 'channel source must be album, artist or none');
+  if (ch.source === 'none') return { source: 'none' };
+  if (!ARTWORK_FORMATS.includes(ch.format) || !isInt(ch.width, 1) || !isInt(ch.height, 1)) {
+    roleFail('artwork', 'channel needs format jpeg|png and width/height of at least 1');
+  }
+  return { source: ch.source, format: ch.format, ...fitArtworkSize(ch.width, ch.height) };
 }
 
 export function parseArtworkState(obj) {
-  if (!isObject(obj) || !Array.isArray(obj.channels) || !obj.channels.length || obj.channels.length > MAX_ARTWORK_CHANNELS) return null;
+  if (!isObject(obj) || !Array.isArray(obj.channels) || !obj.channels.length || obj.channels.length > MAX_ARTWORK_CHANNELS) {
+    roleFail('artwork', 'channels must be an array of 1-4 entries');
+  }
   return { channels: obj.channels.map(parseArtworkChannel) };
 }
 
+const MAX_SPECTRUM_BINS = 4096;
+const MAX_SPECTRUM_HZ = 192_000;
+const MAX_VIS_RATE = 1000;
+
 export function parseVisualizerState(obj) {
-  if (!isObject(obj) || !Array.isArray(obj.types) || obj.types.length > 16 || !isInt(obj.rate_max, 1, 1000)) return null;
+  if (!isObject(obj) || !isStringList(obj.types) || !isInt(obj.rate_max, 1)) roleFail('visualizer', 'needs types (strings) and rate_max > 0');
   let types = VISUALIZER_TYPES.filter((t) => obj.types.includes(t));
-  const out = { types, rate_max: obj.rate_max };
+  const out = { types, rate_max: Math.min(obj.rate_max, MAX_VIS_RATE) };
   if (types.includes('spectrum')) {
     const sp = obj.spectrum;
-    if (!isObject(sp)) throw new ProtocolError('client/state visualizer: spectrum requested without a spectrum object');
-    // spec: types the server cannot stream are silently omitted, so parameters out of our range drop spectrum.
-    if (isInt(sp.n_disp_bins, 1, 4096) && SPECTRUM_SCALES.includes(sp.scale) && isInt(sp.f_min, 0, 192_000) && isInt(sp.f_max, 1, 192_000)) {
+    if (!isObject(sp)) roleFail('visualizer', 'spectrum requested without a spectrum object');
+    if (!isInt(sp.n_disp_bins, 1) || !SPECTRUM_SCALES.includes(sp.scale) || !isInt(sp.f_min, 0) || !isInt(sp.f_max)) {
+      roleFail('visualizer', 'invalid spectrum object');
+    }
+    if (sp.f_min >= sp.f_max) roleFail('visualizer', 'spectrum f_min must be below f_max');
+    // spec: types the server cannot stream are silently omitted; bins and frequencies beyond ours drop spectrum.
+    if (sp.n_disp_bins <= MAX_SPECTRUM_BINS && sp.f_max <= MAX_SPECTRUM_HZ) {
       out.spectrum = { n_disp_bins: sp.n_disp_bins, scale: sp.scale, f_min: sp.f_min, f_max: sp.f_max };
     } else {
       types = types.filter((t) => t !== 'spectrum');
@@ -256,28 +322,73 @@ export function parseVisualizerState(obj) {
 }
 
 export function parseSourceState(obj) {
-  return isObject(obj) && SOURCE_SIGNALS.includes(obj.signal) ? { signal: obj.signal } : null;
+  if (!isObject(obj) || !SOURCE_SIGNALS.includes(obj.signal)) roleFail('source', 'signal must be present or absent');
+  if (obj.supported_commands !== undefined && !isStringList(obj.supported_commands)) roleFail('source', 'supported_commands must be an array of strings');
+  if (obj.name !== undefined && !plainString(obj.name)) roleFail('source', 'name must be a string of at most 64 bytes');
+  const out = { signal: obj.signal };
+  if (obj.name !== undefined) out.name = plainText(obj.name);
+  return out;
+}
+
+function checkClientObject(obj) {
+  if (!isObject(obj) || !isStringList(obj.supported_commands) || !plainString(obj.name)) {
+    throw new ProtocolError('client/state client: needs supported_commands (strings) and a name of at most 64 bytes');
+  }
 }
 
 const ROLE_STATE_PARSERS = Object.freeze({ artwork: parseArtworkState, visualizer: parseVisualizerState, source: parseSourceState });
 
-// Shape only; whether the server accepts the format is the source manager's call.
+// spec: a FLAC codec_header decodes to exactly 42 bytes, fLaC + STREAMINFO matching the announced format.
+function flacHeaderMatches(b64, f) {
+  if (typeof b64 !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return false;
+  const h = Buffer.from(b64, 'base64');
+  if (h.length !== 42 || h.toString('latin1', 0, 4) !== 'fLaC' || (h[4] & 0x7f) !== 0 || h.readUIntBE(5, 3) !== 34) return false;
+  const rate = (h[18] << 12) | (h[19] << 4) | (h[20] >> 4);
+  const channels = ((h[20] >> 1) & 7) + 1;
+  const bits = (((h[20] & 1) << 4) | (h[21] >> 4)) + 1;
+  return rate === f.sample_rate && channels === f.channels && bits === f.bit_depth;
+}
+
+// Shape only (a malformed one closes); whether the server accepts the format is decided by the caller.
+function endsSource(roles) {
+  if (roles === undefined) return true;
+  if (!isStringList(roles) || !roles.length) throw new ProtocolError('client-stream/end roles must be a non-empty array of strings');
+  return roles.includes('source');
+}
+
 function parseSourceStreamStart(obj) {
-  if (!isObject(obj) || !CODECS.includes(obj.codec) || !isInt(obj.channels, 1, 32) || !isInt(obj.sample_rate, 1, 768000)) return null;
-  if (obj.codec !== 'opus' && !isInt(obj.bit_depth, 1, 64)) return null;
-  if (obj.codec_header !== undefined && (typeof obj.codec_header !== 'string' || obj.codec_header.length > 4096)) return null;
-  const out = { codec: obj.codec, channels: obj.channels, sample_rate: obj.sample_rate, bit_depth: obj.codec === 'opus' ? null : obj.bit_depth };
-  if (obj.codec_header !== undefined) out.codec_header = obj.codec_header;
+  if (!isObject(obj)) throw new ProtocolError('client-stream/start source must be an object');
+  if (obj.codec_header !== undefined && typeof obj.codec_header !== 'string') throw new ProtocolError('client-stream/start codec_header must be a string');
+  const f = parseFormat(obj, 'client-stream/start source');
+  if (!f) throw new ProtocolError('client-stream/start source: codec must be opus, flac or pcm');
+  const out = { codec: f.codec, channels: f.channels, sample_rate: f.sample_rate, bit_depth: f.codec === 'opus' ? null : f.bit_depth };
+  if (f.codec === 'flac') {
+    if (!flacHeaderMatches(obj.codec_header, f)) throw new ProtocolError('client-stream/start: FLAC codec_header is not a matching 42-byte STREAMINFO');
+    out.codec_header = obj.codec_header;
+  }
   return out;
 }
 
+const CONTROLLER_COMMANDS = Object.freeze(['play', 'pause', 'stop', 'next', 'previous', 'volume', 'mute', 'repeat_off', 'repeat_one',
+  'repeat_all', 'shuffle', 'unshuffle', 'switch', 'seek', 'seek_relative']);
+const COMMAND_ARGS = Object.freeze({
+  volume: ['volume', (v) => isInt(v, 0, 100)],
+  mute: ['mute', (v) => typeof v === 'boolean'],
+  seek: ['position_ms', Number.isInteger],
+  seek_relative: ['offset_ms', Number.isInteger],
+});
+
+// spec: unknown commands are ignored (null); a known one with a missing or mistyped argument closes.
 export function parseControllerCommand(c) {
-  if (!isObject(c) || typeof c.command !== 'string' || c.command.length > 64) return null;
+  if (!isObject(c) || typeof c.command !== 'string') throw new ProtocolError('client/command controller: command must be a string');
+  if (!CONTROLLER_COMMANDS.includes(c.command)) return null;
   const out = { command: c.command };
-  if (isInt(c.volume, 0, 100)) out.volume = c.volume;
-  if (typeof c.mute === 'boolean') out.mute = c.mute;
-  if (isInt(c.position_ms, 0, Number.MAX_SAFE_INTEGER)) out.position_ms = c.position_ms;
-  if (isInt(c.offset_ms, -MAX_SEEK_OFFSET_MS, MAX_SEEK_OFFSET_MS)) out.offset_ms = c.offset_ms;
+  const arg = COMMAND_ARGS[c.command];
+  if (arg) {
+    const [key, valid] = arg;
+    if (!valid(c[key])) throw new ProtocolError(`client/command controller: ${c.command} needs a valid ${key}`);
+    out[key] = key === 'offset_ms' ? Math.max(-MAX_SEEK_OFFSET_MS, Math.min(MAX_SEEK_OFFSET_MS, c[key])) : c[key];
+  }
   return out;
 }
 
@@ -301,6 +412,10 @@ export class SendspinConnection extends EventEmitter {
   #pingTimer = null;
   #pongTimer = null;
   #rehandshake = null;
+  #held = [];
+  #heldBytes = 0;
+  #psk = null;
+  #rotateTimer = null;
   #activated = false;
   #closing = false;
   #closed = false;
@@ -314,10 +429,14 @@ export class SendspinConnection extends EventEmitter {
   // either opened it before the stop and will end it, or the stop cleared that start and it answers the newer
   // one); its client-stream/end then closes it quietly instead of ending the line-in a newer start asked for.
   // ambiguous: a stop was sent while a start was pending. gen: starts sent.
-  #source = { stateReceived: false, open: false, discard: false, wanted: false, pending: false, retired: 0, ambiguous: false, gen: 0 };
+  // refused: the open stream was stopped with unsupported_format; its client-stream/end asks once more (spec),
+  // a second refusal ends the line-in.
+  #source = { stateReceived: false, open: false, discard: false, wanted: false, pending: false, retired: 0, ambiguous: false, gen: 0, refused: 0, retry: false };
+  #acceptSourceFormat;
 
   constructor({ ws, identity, name, languages, direction = 'inbound', url = null, remoteAddress = null,
-    resolvePsk = null, hasPairingRecord = null, implementedRoles = IMPLEMENTED_ROLES, sourceCodecs = SOURCE_CODECS, logger = winston, timeouts = {} }) {
+    resolvePsk = null, hasPairingRecord = null, implementedRoles = IMPLEMENTED_ROLES, sourceCodecs = SOURCE_CODECS, acceptSourceFormat = () => true,
+    logger = winston, timeouts = {} }) {
     super();
     this.#ws = ws;
     this.#identity = identity;
@@ -327,8 +446,10 @@ export class SendspinConnection extends EventEmitter {
     this.#hasPairingRecord = hasPairingRecord ?? (() => false);
     this.#implemented = implementedRoles;
     this.sourceCodecs = [...sourceCodecs];
+    this.#acceptSourceFormat = acceptSourceFormat;
     this.serverName = truncateUtf8(String(name || 'Velvet'), MAX_NAME_BYTES);
-    this.languages = Array.isArray(languages) && languages.length ? languages.filter((l) => typeof l === 'string') : null;
+    const langs = serverLanguages(languages);
+    this.languages = langs.length ? langs : null;
     this.direction = direction;
     this.url = url;
     this.remoteAddress = remoteAddress;
@@ -400,8 +521,13 @@ export class SendspinConnection extends EventEmitter {
     return Boolean(this.info?.unpairedAccess);
   }
 
+  // A key rotation is invisible to callers: what they start meanwhile waits for it.
   get rehandshaking() {
-    return Boolean(this.#rehandshake && !this.#rehandshake.done);
+    return Boolean(this.#rehandshake && !this.#rehandshake.done && !this.#rehandshake.rotation);
+  }
+
+  #rotating() {
+    return Boolean(this.#rehandshake?.rotation && !this.#rehandshake.done);
   }
 
   nextPairingIndex() {
@@ -485,7 +611,7 @@ export class SendspinConnection extends EventEmitter {
   }
 
   #onClientInit(raw, isBinary) {
-    if (isBinary) return this.#initError('malformed');
+    if (isBinary || raw.length > MAX_HANDSHAKE_TEXT_BYTES) return this.#initError('malformed');
     let obj;
     try {
       obj = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
@@ -528,6 +654,7 @@ export class SendspinConnection extends EventEmitter {
     this.pskCategory = resolved.category;
     this.offeredCategory = resolved.category;
     this.pskId = pskId(resolved.psk);
+    this.#psk = resolved.psk;
     const msg1 = this.#initiator.writeMessage1(encodeMsg1Payload(pskId(resolved.psk), resolved.category));
     this.#phase = 'msg2';
     this.#ws.send(serverInit, { binary: false });
@@ -559,6 +686,7 @@ export class SendspinConnection extends EventEmitter {
     if (mismatch) {
       this.pskCategory = PSK_CATEGORY.SENTINEL;
       this.pskId = SENTINEL_PSK_ID;
+      this.#psk = SENTINEL_PSK;
       this.#mismatchCheck = Promise.resolve(this.#hasPairingRecord(this.clientId)).then((has) => {
         this.credentialMismatch = Boolean(has);
         if (has) this.#log.warn(`[sendspin] ${this.#tag()} could not use its pairing record (credential mismatch); re-pair it`);
@@ -574,7 +702,7 @@ export class SendspinConnection extends EventEmitter {
 
   #onTransport(raw, recvUs) {
     if (this.#rehandshake && !this.#rehandshake.done) {
-      this.#onRehandshakeMessage(raw);
+      this.#onRehandshakeMessage(raw, recvUs);
       return;
     }
     const plaintext = this.#rx.decrypt(raw);
@@ -617,6 +745,11 @@ export class SendspinConnection extends EventEmitter {
     if (jsonDepth(payload) > MAX_CLIENT_HELLO_DEPTH - 1) throw new ProtocolError('client/hello nests deeper than 10 levels');
     this.info = parseClientHello(payload);
     this.negotiatedRoles = negotiateRoles(this.info.supportedRoles, payload, this.#implemented);
+    // spec: a server that can produce none of the player's formats SHOULD NOT activate player@v1.
+    if (this.info.player && !this.info.player.supportedFormats.some(producible)) {
+      this.negotiatedRoles = this.negotiatedRoles.filter((r) => r !== 'player@v1');
+      this.#log.info(`[sendspin] ${this.#tag()} offers no audio format we can produce; not using it as a player`);
+    }
     this.unimplementedRoles = unimplementedRoles(this.info.supportedRoles, this.#implemented);
     this.#phase = 'activate';
     this.#disarm();
@@ -660,6 +793,7 @@ export class SendspinConnection extends EventEmitter {
 
   #onState(payload) {
     if (typeof payload.available !== 'boolean') throw new ProtocolError('client/state available must be a boolean');
+    if (payload.client !== undefined) checkClientObject(payload.client);
     const prev = this.state;
     const next = { available: payload.available, player: prev?.player ?? null, roles: { ...prev?.roles } };
     if (this.hasRole('player') && payload.player !== undefined) {
@@ -668,10 +802,9 @@ export class SendspinConnection extends EventEmitter {
     }
     for (const [family, parse] of Object.entries(ROLE_STATE_PARSERS)) {
       if (!this.hasRole(family) || payload[family] === undefined) continue;
-      const parsed = parse(payload[family]);
-      if (parsed) next.roles[family] = parsed;
+      next.roles[family] = parse(payload[family]);
     }
-    if (this.hasRole('source') && isObject(payload.source)) this.#source.stateReceived = true;
+    if (this.hasRole('source') && payload.source !== undefined) this.#source.stateReceived = true;
     this.state = next;
     // A source that turns unavailable has ended its input stream (spec: an implicit stop).
     if (!next.available) this.#endSourceStream('unavailable');
@@ -696,18 +829,27 @@ export class SendspinConnection extends EventEmitter {
       src.pending = src.ambiguous && src.wanted;
       src.ambiguous = false;
     }
-    if (!format || !this.sourceCodecs.includes(format.codec)) {
-      this.#debug(`source stream format refused: ${cleanText(payload.source?.codec)}`);
-      src.discard = true;
-      this.emit('source-start', null);
+    if (!src.discard && !(this.sourceCodecs.includes(format.codec) && this.#acceptSourceFormat(format))) {
+      this.#refuseSourceFormat(format);
       return;
     }
+    if (!src.discard) src.refused = 0;
     this.emit('source-start', src.discard ? null : format);
   }
 
+  // spec: a format we do not accept gets stop + unsupported_format; we ask once more after the stream ends.
+  #refuseSourceFormat(format) {
+    const src = this.#source;
+    this.#debug(`source format refused: ${format.codec} ${format.sample_rate}/${format.channels}/${format.bit_depth}`);
+    src.refused++;
+    src.retry = src.refused === 1;
+    this.sendJson('server/command', { source: { command: 'stop', unsupported_format: true } });
+    this.#retireSource();
+    this.emit('source-start', null);
+  }
+
   #onClientStreamEnd(payload) {
-    if (!isObject(payload) || !this.#sourceNegotiated()) return;
-    if (payload.roles !== undefined && !(Array.isArray(payload.roles) && payload.roles.includes('source'))) return;
+    if (!isObject(payload) || !this.#sourceNegotiated() || !endsSource(payload.roles)) return;
     const src = this.#source;
     if (!src.open) {
       if (!src.pending) return;
@@ -723,17 +865,18 @@ export class SendspinConnection extends EventEmitter {
       this.emit('source-declined');
       return;
     }
-    if (src.retired && src.wanted) {
-      // Retired as ambiguous: if this was the newer stream ending, the client holds no start any more; asking again
-      // is a no-op for a client that still holds it.
-      const ask = src.retired === 2;
+    if (src.retired && (src.retry || src.wanted)) {
+      // Refused once: ask again. Retired as ambiguous: if this was the newer stream ending, the client holds no start
+      // any more; asking again is a no-op for a client that still holds it.
+      const ask = src.retry || src.retired === 2;
+      src.retry = false;
       src.open = false;
       src.discard = true;
       src.retired = 0;
       if (ask) this.#sendSourceStart();
       return;
     }
-    this.#endSourceStream('ended');
+    this.#endSourceStream(src.refused >= 2 ? 'unsupported_format' : 'ended');
   }
 
   #endSourceStream(why) {
@@ -741,6 +884,7 @@ export class SendspinConnection extends EventEmitter {
     if (why === 'unavailable') {
       src.pending = false;
       src.ambiguous = false;
+      src.retry = false;
     }
     src.wanted = false;
     src.retired = 0;
@@ -782,25 +926,45 @@ export class SendspinConnection extends EventEmitter {
     if (command === 'start') {
       if (!this.hasRole('source') || !this.activities.includes('playback')) throw new SendspinError('source start needs the source role and playback');
       if (!src.stateReceived || this.state?.available !== true) throw new SendspinError('source start before the source state');
-      return src.wanted || this.#sendSourceStart();
+      if (src.wanted) return true;
+      src.refused = 0;
+      return this.#sendSourceStart();
     }
     if (!this.sendJson('server/command', { source: { command } })) return false;
+    src.retry = false;
     this.#retireSource();
     return true;
   }
 
   #onCommand(payload) {
-    if (!this.hasRole('controller')) return;
+    if (!this.hasRole('controller') || payload.controller === undefined) return;
     const controller = parseControllerCommand(payload.controller);
     if (controller) this.emit('command', { controller });
   }
 
   #canSendApp() {
-    return this.isOpen && this.#tx !== null && !(this.#rehandshake && !this.#rehandshake.done);
+    return this.isOpen && this.#tx !== null;
   }
 
   #sendPlaintext(plaintext) {
+    if (this.#rehandshake && !this.#rehandshake.done) {
+      this.#heldBytes += plaintext.length;
+      if (this.#heldBytes > MAX_HELD_BYTES) {
+        this.#debug('re-handshake not answered while held messages piled up; closing');
+        this.#abort(1011);
+        return;
+      }
+      this.#held.push(plaintext);
+      return;
+    }
     for (const part of fragment(plaintext)) this.#ws.send(this.#tx.encrypt(part), { binary: true });
+  }
+
+  #flushHeld() {
+    const held = this.#held;
+    this.#held = [];
+    this.#heldBytes = 0;
+    for (const plaintext of held) this.#sendPlaintext(plaintext);
   }
 
   #sendJsonNow(type, payload) {
@@ -859,6 +1023,12 @@ export class SendspinConnection extends EventEmitter {
   }
 
   activate({ activities = this.activities, roles, pairing } = {}) {
+    if (this.#rotating()) {
+      this.afterRehandshake(() => {
+        if (this.isOpen) this.activate({ activities, roles, pairing });
+      });
+      return true;
+    }
     const nextRoles = roles ?? (this.#activated ? this.activeRoles : []);
     this.#checkActivation(activities, nextRoles, pairing);
     if (!this.isOpen) return false;
@@ -871,6 +1041,7 @@ export class SendspinConnection extends EventEmitter {
     if (pairing) payload.pairing = pairing.format ? { method: pairing.method, format: pairing.format } : { method: pairing.method };
     this.#sendJsonNow('server/activate', payload);
     if (!nextRoles.some((r) => roleFamily(r) === 'player')) this.#playerStateReceived = false;
+    this.#forgetAddedRoleState(nextRoles);
     const hadSource = this.hasRole('source');
     const keepsSource = nextRoles.some((r) => roleFamily(r) === 'source');
     if (!keepsSource || !hadSource) this.#source.stateReceived = false;
@@ -881,9 +1052,20 @@ export class SendspinConnection extends EventEmitter {
       this.#activated = true;
       this.#phase = 'active';
       clearTimeout(this.#timer);
+      this.#startRotation();
     }
     this.emit('activated', { activities: acts, roles: this.activeRoles, first });
     return true;
+  }
+
+  // spec: a role that becomes active waits for its own object in client/state before its stream starts.
+  #forgetAddedRoleState(nextRoles) {
+    if (!this.state) return;
+    const added = (family) => !this.hasRole(family) && nextRoles.some((r) => roleFamily(r) === family);
+    for (const family of Object.keys(ROLE_STATE_PARSERS)) {
+      if (this.state.roles[family] && added(family)) delete this.state.roles[family];
+    }
+    if (this.state.player && added('player')) this.state.player = null;
   }
 
   groupUpdate({ playbackState, groupId, groupName }) {
@@ -894,7 +1076,9 @@ export class SendspinConnection extends EventEmitter {
     });
   }
 
+  // spec: no server/state before the initial client/state, which the client sends once its clock is synced.
   serverState(state) {
+    if (!this.state) return false;
     return this.sendJson('server/state', state);
   }
 
@@ -962,7 +1146,10 @@ export class SendspinConnection extends EventEmitter {
     return plaintext.length;
   }
 
-  rehandshake({ psk, category, activation = {}, beforeActivate = null }) {
+  rehandshake({ psk, category, activation = {}, beforeActivate = null, rotation = false }) {
+    if (this.#rotating()) {
+      return this.#rehandshake.promise.catch(() => {}).then(() => this.rehandshake({ psk, category, activation, beforeActivate }));
+    }
     if (!this.#activated || this.#rehandshake) throw new SendspinError('re-handshake needs an activated, idle connection');
     const acts = activation.activities ?? this.activities;
     const nextRoles = activation.roles ?? this.activeRoles;
@@ -977,13 +1164,30 @@ export class SendspinConnection extends EventEmitter {
       psk,
     });
     const msg1 = initiator.writeMessage1(encodeMsg1Payload(pskId(psk), category));
-    const state = { done: false, initiator, category, activation, beforeActivate, pskId: pskId(psk) };
+    const state = { done: false, initiator, category, activation, beforeActivate, psk, pskId: pskId(psk), rotation };
     state.promise = new Promise((resolve, reject) => { state.resolve = resolve; state.reject = reject; });
     state.promise.catch(() => {});
     this.#sendJsonNow('noise/handshake', { data: msg1.toString('base64url') });
     this.#rehandshake = state;
     this.#arm(this.#timeouts.handshakeMs, 're-handshake Noise message 2');
     return state.promise;
+  }
+
+  // spec: the server SHOULD re-handshake to rotate session keys on long-running connections. Same PSK, same
+  // activation; never while pairing or on a transient pairing PSK, and never over a credential mismatch.
+  rotateKeys() {
+    if (!this.#activated || this.#rehandshake || !this.isOpen || this.credentialMismatch || this.activities.includes('pairing')
+      || this.pskCategory === PSK_CATEGORY.PAIRING) return null;
+    this.#debug('rotating session keys');
+    return this.rehandshake({ psk: this.#psk, category: this.pskCategory, rotation: true });
+  }
+
+  #startRotation() {
+    if (!this.#timeouts.rotateMs) return;
+    this.#rotateTimer = setInterval(this.#guard('key rotation', () => {
+      this.rotateKeys()?.catch((err) => this.#debug(`key rotation failed: ${cleanText(err?.message)}`));
+    }), this.#timeouts.rotateMs);
+    this.#rotateTimer.unref?.();
   }
 
   // Runs fn now, or once the running re-handshake has re-activated; dropped if the connection closes first.
@@ -996,12 +1200,23 @@ export class SendspinConnection extends EventEmitter {
     rh.promise.then(() => fn(), () => {}).catch((err) => this.#fail(err, 'deferred activation'));
   }
 
-  #onRehandshakeMessage(raw) {
+  // spec: old-key messages that cross Noise message 1 are handled as if no re-handshake had started, except that
+  // pairing messages are discarded (and client/time may be: a reply held until the new keys would carry stale
+  // timestamps); whatever they make us send is held until the new server/activate.
+  #onRehandshakeMessage(raw, recvUs) {
     const plaintext = this.#rx.decrypt(raw);
     const msg = this.#reassembler.push(plaintext);
-    if (!msg || msg.type !== MSG.JSON) return;
+    if (!msg) return;
+    if (msg.type === MSG.SOURCE_AUDIO) {
+      this.#onSourceAudio(msg.payload);
+      return;
+    }
+    if (msg.type !== MSG.JSON) return;
     const obj = decodeJson(msg.payload);
-    if (obj.type !== 'noise/handshake') return;
+    if (obj.type !== 'noise/handshake') {
+      if (obj.type !== 'client/time' && !obj.type.startsWith('pair/')) this.#onJson(obj, recvUs);
+      return;
+    }
     const data = obj.payload.data;
     if (typeof data !== 'string' || !/^[A-Za-z0-9_-]+$/.test(data)) throw new ProtocolError('malformed noise/handshake');
     const state = this.#rehandshake;
@@ -1013,6 +1228,7 @@ export class SendspinConnection extends EventEmitter {
     this.handshakeHash = state.initiator.handshakeHash;
     this.pskCategory = state.category;
     this.pskId = state.pskId;
+    this.#psk = state.psk;
     this.pairingIndex = 0;
     this.credentialMismatch = false;
     state.done = true;
@@ -1020,6 +1236,7 @@ export class SendspinConnection extends EventEmitter {
     this.#disarm();
     state.beforeActivate?.();
     this.activate(state.activation);
+    this.#flushHeld();
     state.resolve();
   }
 
@@ -1073,6 +1290,7 @@ export class SendspinConnection extends EventEmitter {
     this.#closed = true;
     clearTimeout(this.#timer);
     clearInterval(this.#pingTimer);
+    clearInterval(this.#rotateTimer);
     clearTimeout(this.#pongTimer);
     this.#rehandshake?.reject(new SendspinError('connection closed'));
     this.#streams.clear();

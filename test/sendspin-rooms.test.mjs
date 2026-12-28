@@ -47,6 +47,9 @@ test('groupVolumes: delta from the average, clamp, redistribute, round', () => {
   assert.deepEqual(groupVolumes([80, 90, 20], 90), [100, 100, 70]);
   assert.deepEqual(groupVolumes([10, 11, 12], 50), [49, 50, 51]);
   assert.deepEqual(groupVolumes([33, 33, 34], 34), [34, 34, 35]);
+  // spec: halves round down, so a group at 33/34 (reported 34) asked for 33 really moves.
+  assert.deepEqual(groupVolumes([33, 34], 33), [32, 33]);
+  assert.deepEqual(groupVolumes([0, 1], 0), [0, 0]);
   assert.deepEqual(groupVolumes([], 50), []);
 });
 
@@ -1001,4 +1004,49 @@ test('listen: the listener is kept with the room; without one Auto-DJ\'s user li
   await until(() => log2.calls.length === 1);
   assert.equal(log2.calls[0].user, 'ann', 'the listener survives a restart');
   await again.close();
+});
+
+// Like SendspinConnection: no server/state until the initial client/state has arrived.
+class LateMember extends FakeMember {
+  constructor(opts) {
+    super(opts);
+    this.initial = this.state;
+    this.state = null;
+  }
+
+  serverState(state) {
+    return this.state ? super.serverState(state) : false;
+  }
+
+  report() {
+    this.state = this.initial;
+    this.emit('state', this.state, null);
+  }
+}
+
+test('server/state waits for the initial client/state, then the current state of every role goes out at once', async () => {
+  const rm = await manager({ colorFor: () => ({ primary: [1, 2, 3] }) });
+  const a = new LateMember({ roles: ['player', 'controller', 'metadata', 'color'] });
+  rm.attach(a);
+  await sleep(50);
+  assert.equal(a.of('server/state').length, 0);
+  a.report();
+  await until(() => a.of('server/state').some((c) => c.payload.color));
+  const sent = a.of('server/state').map((c) => Object.keys(c.payload)[0]);
+  assert.ok(sent.includes('controller') && sent.includes('metadata') && sent.includes('color'), sent.join(','));
+  assert.equal(metadataOf(a).some((m) => 'artwork_url' in m), false, 'artwork_url left the metadata role');
+  await rm.close();
+});
+
+test('a slow current-track colour is not overtaken by the scheduled next track\'s colour', async () => {
+  const rm = await manager({
+    colorFor: (it) => (it.meta.title === 'A' ? sleep(900).then(() => ({ primary: [1, 1, 1] })) : { primary: [2, 2, 2] }),
+  });
+  const a = new FakeMember({ roles: ['player', 'metadata', 'color'] });
+  const id = rm.attach(a);
+  rm.play(id, { items: queue() });
+  const colours = () => a.of('server/state').map((c) => c.payload.color?.primary?.[0]).filter(Boolean);
+  await until(() => colours().length >= 2, { timeoutMs: 4000 });
+  assert.deepEqual(colours().slice(0, 2), [1, 2]);
+  await rm.close();
 });

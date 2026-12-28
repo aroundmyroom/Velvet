@@ -153,7 +153,7 @@ export class TestClient {
     this.pairingIndex++;
     const { method, format = null } = payload.pairing;
     if (method === 'pairing_psk' && this.matched !== 'pr') {
-      this.send('pair/abort', { reason: 'method_not_supported' });
+      this.send('pair/abort', { reason: 'method_not_supported', pairing_index: this.pairingIndex });
       return;
     }
     this.pair = new FakePairClient({

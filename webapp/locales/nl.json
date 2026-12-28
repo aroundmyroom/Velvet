@@ -3526,6 +3526,7 @@
   "admin.rooms.source.allowFirst": "Sta dit apparaat eerst toe of koppel het; daarna kun je de ingang toestaan.",
   "admin.rooms.source.explain": "Dit apparaat kan zijn ingang (line-in) naar een ruimte sturen. Toestaan om af te spelen geldt niet voor de ingang: die heeft een eigen toestemming nodig.",
   "admin.rooms.source.declined": "Het apparaat weigerde het laatste verzoek om zijn ingang te streamen.",
+  "admin.rooms.source.unsupportedFormat": "Het apparaat stuurde zijn ingang twee keer in een formaat dat Velvet niet kan afspelen, daarom is de line-in gestopt.",
   "admin.rooms.source.btnAllow": "Toestaan als bron",
   "admin.rooms.source.btnRevoke": "Niet meer toestaan als bron",
   "admin.rooms.source.btnStop": "Line-in stoppen",

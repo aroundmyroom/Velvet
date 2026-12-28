@@ -13,6 +13,7 @@ import {
   negotiateRoles, unimplementedRoles, parseClientHello, parsePlayerState, nowUs, SendspinError,
 } from '../src/sendspin/connection.js';
 import { SendspinServer, reconnectDecision } from '../src/sendspin/server.js';
+import { SendspinDiscovery } from '../src/sendspin/discovery.js';
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 const LOCAL = '127.0.0.1';
@@ -409,6 +410,9 @@ test('fragmented JSON is reassembled in both directions', async (t) => {
   const [, type, payload] = await got;
   assert.equal(type, 'client/x_big');
   assert.equal(payload.big.length, big.length);
+  const state = waitFor(server, 'state');
+  c.send('client/state', { available: true });
+  await state;
   conn.serverState({ _velvet: { big } });
   const st = await c.expect('server/state');
   assert.equal(st.payload._velvet.big, big);
@@ -530,10 +534,13 @@ test('re-handshake swaps keys and re-activates', async (t) => {
     c.rehandshake = null;
   };
   const done = conn.rehandshake({ psk: newPsk, category: 'lt' });
-  assert.equal(conn.sendJson('server/state', {}), false, 'no app messages during a re-handshake');
+  assert.equal(conn.sendJson('server/state', { _velvet: { held: true } }), true, 'held, not dropped');
   await done;
   const act = await c.expect('server/activate');
   assert.deepEqual(act.payload, { activities: [] });
+  const held = await c.expect('server/state');
+  assert.equal(held.payload._velvet.held, true);
+  assert.ok(held.at >= act.at, 'the held message follows the new server/activate');
   assert.equal(conn.pskCategory, 'lt');
   c.send('client/time', { client_transmitted: 77 });
   assert.equal((await c.expect('server/time')).payload.client_transmitted, 77);
@@ -675,4 +682,171 @@ test('a speaker added by address is dialed, remembered across restarts and dropp
   await again.forget(id);
   await new Promise((r) => setTimeout(r, 2500));
   assert.equal(clients.length, count, 'no redial after forget');
+});
+
+function answerRehandshake(c, { psk, before = () => {}, reply = true }) {
+  c.rehandshake = (m) => {
+    const r = new NoiseResponder({ suite: c.suite, staticKeyPair: c.keyPair, remoteStaticPublicKey: decodeKeyId(c.serverId), prologue: c.responder.handshakeHash });
+    c.rotationMsg1 = parseMsg1Payload(r.readMessage1(Buffer.from(m.payload.data, 'base64url')));
+    before();
+    if (!reply) return;
+    c.send('noise/handshake', { data: r.writeMessage2(MSG2_PAYLOAD, psk).toString('base64url') });
+    const { send, recv } = r.split();
+    c.tx = send;
+    c.rx = recv;
+    c.responder = r;
+    c.rehandshake = null;
+  };
+}
+
+test('old-key messages that cross a re-handshake are handled; pairing messages and client/time are dropped', async (t) => {
+  const server = await makeServer(t);
+  const c = await approvedClient(t, server);
+  const conn = server.getClient(c.clientId);
+  const states = [];
+  conn.on('state', (st) => states.push(st));
+  answerRehandshake(c, {
+    psk: SENTINEL_PSK,
+    before: () => {
+      c.send('client/state', { available: true });
+      c.send('pair/abort', { reason: 'attempt_timeout', pairing_index: 0 });
+      c.send('client/time', { client_transmitted: 5 });
+    },
+  });
+  await conn.rotateKeys();
+  await c.expect('server/activate');
+  assert.equal(states.length, 1, 'the client/state sent under the old keys was processed');
+  c.send('client/time', { client_transmitted: 6 });
+  await c.until(() => c.inbox.some((m) => m.type === 'server/time' && m.payload.client_transmitted === 6));
+  assert.equal(c.inbox.some((m) => m.type === 'server/time' && m.payload.client_transmitted === 5), false);
+  assert.ok(conn.isOpen);
+});
+
+test('a client/goodbye sent after Noise message 1 is honoured: no reconnect for another_server', async (t) => {
+  const server = await makeServer(t);
+  const c = await approvedClient(t, server);
+  const conn = server.getClient(c.clientId);
+  answerRehandshake(c, { psk: SENTINEL_PSK, reply: false, before: () => c.send('client/goodbye', { reason: 'another_server' }) });
+  const closed = waitFor(conn, 'close');
+  conn.rotateKeys().catch(() => {});
+  const info = await closed;
+  assert.equal(info.goodbye, 'another_server');
+  assert.equal(reconnectDecision(info), 'never');
+});
+
+test('key rotation: same PSK and activation, what is sent meanwhile follows the new server/activate', async (t) => {
+  const server = await makeServer(t);
+  const c = await approvedClient(t, server);
+  const conn = server.getClient(c.clientId);
+  c.send('client/state', { available: true });
+  await waitFor(conn, 'state');
+  answerRehandshake(c, { psk: SENTINEL_PSK });
+  const rotation = conn.rotateKeys();
+  assert.equal(conn.rehandshaking, false, 'a rotation is invisible to callers');
+  assert.equal(conn.serverState({ _velvet: { during: 1 } }), true);
+  assert.equal(conn.activate({ activities: [] }), true, 'an activation waits for the rotation');
+  await rotation;
+  assert.equal(c.rotationMsg1.pskId, SENTINEL_PSK_ID);
+  const first = await c.expect('server/activate');
+  assert.equal(first.payload.active_roles, undefined, 'roles unchanged');
+  const held = await c.expect('server/state');
+  assert.ok(held.at >= first.at);
+  await c.expect('server/activate');
+  assert.equal(conn.pskCategory, 'sn');
+  assert.equal(conn.rotateKeys() instanceof Promise, true, 'rotates again later');
+});
+
+test('server/hello: at most 8 languages of at most 35 bytes; plain-text names lose control characters', async (t) => {
+  const languages = ['nl', 'en', 'de', 'fr', 'x'.repeat(36), 'es', 'it', 'pt', 'pl', 'ru'];
+  const server = await makeServer(t, { languages });
+  const keyPair = generateStaticKeyPair();
+  await server.approve(encodeKeyId(keyPair.publicKey), 'pre-approved');
+  const c = await connectedClient(t, server, { keyPair });
+  const hello = await c.connect(helloPayload({ name: 'Kitchen\u0007\u009b Speaker', device_info: { product_name: 'Box\u0000 One' } }));
+  assert.deepEqual(hello.payload.languages, ['nl', 'en', 'de', 'fr', 'es', 'it', 'pt', 'pl']);
+  const conn = server.getClient(c.clientId);
+  assert.equal(conn.info.name, 'Kitchen Speaker');
+  assert.equal(conn.info.deviceInfo.product_name, 'Box One');
+});
+
+for (const [what, over] of [
+  ['a role id with a quote', { supported_roles: ['player@v1', 'bad"role@v1'] }],
+  ['a role id over 64 bytes', { supported_roles: [`x${'y'.repeat(64)}@v1`] }],
+  ['a missing unpaired_access', { unpaired_access: undefined }],
+  ['a player format with 9 channels', { 'player@v1_support': { supported_formats: [{ codec: 'pcm', sample_rate: 48000, channels: 9, bit_depth: 16 }], buffer_capacity: 1000 } }],
+  ['a player format without bit_depth', { 'player@v1_support': { supported_formats: [{ codec: 'opus', sample_rate: 48000, channels: 2 }], buffer_capacity: 1000 } }],
+]) {
+  test(`client/hello with ${what} closes`, async (t) => {
+    const server = await makeServer(t);
+    const c = await connectedClient(t, server);
+    await c.handshake();
+    await c.expect('server/hello');
+    c.send('client/hello', helloPayload(over));
+    assert.equal(await c.closed, 1002);
+  });
+}
+
+test('player@v1 is left out when no supported format can be produced; unknown codecs are ignored', async (t) => {
+  const server = await makeServer(t);
+  const c = await approvedClient(t, server, helloPayload({
+    'player@v1_support': { supported_formats: [{ codec: 'mp3', sample_rate: 44100, channels: 2, bit_depth: 16 }, { codec: 'pcm', sample_rate: 48000, channels: 2, bit_depth: 8 }], buffer_capacity: 1000 },
+  }));
+  const conn = server.getClient(c.clientId);
+  assert.deepEqual(conn.info.player.supportedFormats, [{ codec: 'pcm', sample_rate: 48000, channels: 2, bit_depth: 8 }]);
+  assert.equal(conn.negotiatedRoles.includes('player@v1'), false);
+  assert.equal(conn.isOpen, true);
+});
+
+test('a client/init over 16384 bytes is an init failure with reason malformed', async (t) => {
+  const server = await makeServer(t);
+  const c = await connectedClient(t, server);
+  c.sendInit({ padding: 'x'.repeat(17_000) });
+  assert.deepEqual(JSON.parse(await c.nextText()), { payload: { reason: 'malformed' }, type: 'server/error' });
+  assert.equal(await c.closed, 1002);
+});
+
+test('server/state waits for the initial client/state; a re-added role waits for its own state again', async (t) => {
+  const server = await makeServer(t, { roles: ['player@v1', 'controller@v1', 'artwork@v1'] });
+  const c = await approvedClient(t, server, helloPayload({ supported_roles: ['player@v1', 'controller@v1', 'artwork@v1'] }));
+  const conn = server.getClient(c.clientId);
+  assert.equal(conn.serverState({ controller: {} }), false, 'nothing before the initial client/state');
+  const artwork = { channels: [{ source: 'album', format: 'jpeg', width: 100, height: 100 }] };
+  c.send('client/state', { available: true, artwork });
+  await waitFor(conn, 'state');
+  assert.equal(conn.serverState({ _velvet: {} }), true);
+  assert.deepEqual(conn.state.roles.artwork, artwork);
+  conn.activate({ roles: ['controller@v1'] });
+  conn.activate({ roles: ['controller@v1', 'artwork@v1'] });
+  assert.equal(conn.state.roles.artwork, undefined, 'the re-added artwork role has no state until the client sends it');
+});
+
+test('an mDNS re-announcement is an auto-reconnect: a speaker that left for another server is not called back', async (t) => {
+  class QuietDiscovery extends SendspinDiscovery {
+    async start() {}
+    advertise() {}
+    async stop() {}
+  }
+  const discovery = new QuietDiscovery({ logger: quiet });
+  const server = await makeServer(t, { discovery, reconnect: { minMs: 50, maxMs: 200 } });
+  const wss = new WebSocketServer({ host: LOCAL, port: 0, path: '/sendspin' });
+  await new Promise((r) => wss.once('listening', r));
+  t.after(() => new Promise((r) => {
+    for (const ws of wss.clients) ws.terminate();
+    wss.close(r);
+  }));
+  const keyPair = generateStaticKeyPair();
+  const clients = [];
+  wss.on('connection', (ws) => clients.push(new FakeClient(ws, { keyPair })));
+  const url = `ws://${LOCAL}:${wss.address().port}/sendspin`;
+  server.connectTo(url);
+  await waitFor({ on: (e, f) => wss.on(e, f), off: (e, f) => wss.off(e, f) }, 'connection');
+  await clients[0].connect();
+  clients[0].send('client/goodbye', { reason: 'another_server' });
+  await clients[0].closed;
+  await clients[0].until(() => server.device(clients[0].clientId).connection === 'other-server');
+  discovery.emit('found', { url }, null);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(clients.length, 1, 'no call back on the mDNS response');
+  server.connectTo(url);
+  await clients[0].until(() => clients.length === 2, 3000);
 });

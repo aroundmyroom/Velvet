@@ -12,13 +12,15 @@ const TICK_MS = 20;
 const KEEP_BEHIND_MS = 1000;
 const REFERENCE_RATE = 48_000;
 const REFERENCE_FFT = 2048;
-const SMOOTH_MS = 40;
-const F_PEAK_SWITCH = 1.1;
+const K_OFFSET = 10 ** (-0.691 / 10);
+const PEAK_CHECKS_PER_S = 60;
+const PEAK_BASELINE_S = 0.3;
+const PEAK_GAP_S = 0.08;
+const PEAK_RATIO = 1.6;
+const PEAK_RATIO_MAX = 7.6;
 const ODF_GAMMA = 100;
 const ODF_MIN_HZ = 30;
 const ACTIVITY = 0.004;
-const PEAK_GAP_MS = 80;
-const PEAK_HALF_LIFE_S = 4;
 const BPM_MIN = 55;
 const BPM_MAX = 215;
 const BPM_DEFAULT = 120;
@@ -65,8 +67,8 @@ export class FFT {
     for (let i = 0; i < n; i++) this.window[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n);
   }
 
-  // Hann-windowed magnitudes |X_k|, k = 0..n/2. A full-scale sine peaks at n/4.
-  magnitudes(input, out = new Float64Array(this.n / 2 + 1)) {
+  // Hann-windowed power |X_k|^2, k = 0..n/2.
+  power(input, out = new Float64Array(this.n / 2 + 1)) {
     const { n, re, im, rev, window, cos, sin } = this;
     const h = n / 2;
     for (let m = 0; m < h; m++) {
@@ -109,28 +111,69 @@ export class FFT {
       const di = ai - bi;
       const xr = (ar + br) / 2 + (cos[k] * di + sin[k] * -dr) / 2;
       const xi = (ai + bi) / 2 + (cos[k] * -dr - sin[k] * di) / 2;
-      out[k] = Math.sqrt(xr * xr + xi * xi);
+      out[k] = xr * xr + xi * xi;
     }
+    return out;
+  }
+
+  magnitudes(input, out = new Float64Array(this.n / 2 + 1)) {
+    this.power(input, out);
+    for (let k = 0; k < out.length; k++) out[k] = Math.sqrt(out[k]);
     return out;
   }
 }
 
-export function aWeightDb(f) {
-  const f2 = Math.max(f, 1) ** 2;
+// IEC 61672-1 A-weighting as a power gain.
+export function aWeightGain(f) {
+  const f2 = f * f;
   const ra = (12194 ** 2 * f2 * f2) / ((f2 + 20.6 ** 2) * Math.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2));
-  return Math.max(-50, Math.min(6, 20 * Math.log10(ra) + 2));
+  return ra * ra * 10 ** 0.2;
 }
 
-function aWeightGains(n, rate) {
-  const g = new Float64Array(n / 2 + 1);
-  for (let k = 1; k <= n / 2; k++) g[k] = 10 ** (aWeightDb(k * rate / n) / 20);
-  return g;
+export const aWeightDb = (f) => 10 * Math.log10(aWeightGain(f));
+
+// ITU-R BS.1770 K-weighting (high shelf, then high-pass) as biquads at any rate; at 48 kHz these are the standard's
+// coefficients.
+export function kWeightBiquads(rate) {
+  const shelfK = Math.tan(Math.PI * 1681.974450955533 / rate);
+  const shelfQ = 0.7071752369554196;
+  const vh = 10 ** (3.999843853973347 / 20);
+  const vb = vh ** 0.4996667741545416;
+  const s0 = 1 + shelfK / shelfQ + shelfK ** 2;
+  const hpK = Math.tan(Math.PI * 38.13547087602444 / rate);
+  const hpQ = 0.5003270373238773;
+  const h0 = 1 + hpK / hpQ + hpK ** 2;
+  return [
+    {
+      b: [(vh + vb * shelfK / shelfQ + shelfK ** 2) / s0, 2 * (shelfK ** 2 - vh) / s0, (vh - vb * shelfK / shelfQ + shelfK ** 2) / s0],
+      a: [2 * (shelfK ** 2 - 1) / s0, (1 - shelfK / shelfQ + shelfK ** 2) / s0],
+    },
+    { b: [1, -2, 1], a: [2 * (hpK ** 2 - 1) / h0, (1 - hpK / hpQ + hpK ** 2) / h0] },
+  ];
 }
 
-// -60 dB -> 0, 0 dB -> 65535, linear in dB.
-export function dbScale(ratio) {
-  if (Number.isNaN(ratio) || ratio <= 0) return 0;
-  const t = (20 * Math.log10(ratio) + 60) / 60;
+// Adds scale * (K-weighted x)^2 to acc, sample by sample, from a zero filter state.
+function addKWeightedPower(x, [s, h], acc, scale) {
+  let s1 = 0;
+  let s2 = 0;
+  let h1 = 0;
+  let h2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = x[i];
+    const y = s.b[0] * v + s1;
+    s1 = s.b[1] * v - s.a[0] * y + s2;
+    s2 = s.b[2] * v - s.a[1] * y;
+    const z = y + h1;
+    h1 = -2 * y - h.a[0] * z + h2;
+    h2 = y - h.a[1] * z;
+    acc[i] += scale * z * z;
+  }
+}
+
+// Power relative to a full-scale square wave (mean square 1) -> uint16: -60 dB -> 0, 0 dB -> 65535, linear in dB.
+export function dbScale(power) {
+  if (Number.isNaN(power) || power <= 0) return 0;
+  const t = (10 * Math.log10(power) + 60) / 60;
   return Math.round(Math.max(0, Math.min(1, t)) * 65535);
 }
 
@@ -150,21 +193,30 @@ export function bandEdges(nBins, scale, fMin, fMax) {
   return e;
 }
 
-const spectrumKey =(sp) => `${sp.n_disp_bins}:${sp.scale}:${sp.f_min}:${sp.f_max}`;
+const spectrumKey = (sp) => `${sp.n_disp_bins}:${sp.scale}:${sp.f_min}:${sp.f_max}`;
 
-// Display bin -> FFT bins inside it; a bin too narrow to hold one FFT bin reads the spectrum at its centre instead.
-function bandMap(sp, n, rate) {
+// Display bin -> the FFT bins it overlaps, each with the share of that FFT bin's span (half the bin spacing either
+// side of its frequency, kept within 0..Nyquist) that falls inside the display bin.
+export function binWeights(sp, n, rate) {
   const edges = bandEdges(sp.n_disp_bins, sp.scale, sp.f_min, sp.f_max);
   const df = rate / n;
+  const nyquist = rate / 2;
   const bands = [];
   for (let i = 0; i < sp.n_disp_bins; i++) {
-    const lo = Math.max(1, Math.ceil(edges[i] / df));
-    const hi = Math.min(n / 2, Math.ceil(edges[i + 1] / df) - 1);
-    if (hi >= lo) bands.push({ lo, hi, at: -1 });
-    else {
-      const c = (edges[i] + edges[i + 1]) / 2 / df;
-      bands.push({ lo: 0, hi: -1, at: c > 0 && c < n / 2 ? c : -1 });
+    const lo = edges[i];
+    const hi = Math.min(edges[i + 1], nyquist);
+    const ks = [];
+    const ws = [];
+    for (let k = Math.max(0, Math.floor(lo / df + 0.5)); k <= n / 2 && (k - 0.5) * df < hi; k++) {
+      const a = Math.max(0, (k - 0.5) * df);
+      const b = Math.min(nyquist, (k + 0.5) * df);
+      const overlap = Math.min(hi, b) - Math.max(lo, a);
+      if (overlap > 0) {
+        ks.push(k);
+        ws.push(overlap / (b - a));
+      }
     }
+    bands.push({ ks: Uint32Array.from(ks), ws: Float64Array.from(ws) });
   }
   return bands;
 }
@@ -187,10 +239,14 @@ function trackBpm(track) {
   return Number.isFinite(v) && v >= 30 && v <= 300 ? v : null;
 }
 
-class MonoBuffer {
-  buf = new Float32Array(1 << 16);
+// Per-channel PCM on one sample axis.
+class Timeline {
   start = 0;
   len = 0;
+
+  constructor(channels) {
+    this.ch = Array.from({ length: channels }, () => new Float32Array(1 << 16));
+  }
 
   get end() {
     return this.start + this.len;
@@ -199,10 +255,13 @@ class MonoBuffer {
   append(sample, data) {
     if (sample < this.end) this.truncate(sample);
     const gap = sample - this.end;
-    this.#reserve(this.len + gap + data.length);
-    if (gap > 0) this.buf.fill(0, this.len, this.len + gap);
-    this.buf.set(data, this.len + gap);
-    this.len += gap + data.length;
+    const frames = data[0].length;
+    this.#reserve(this.len + gap + frames);
+    for (let c = 0; c < this.ch.length; c++) {
+      if (gap > 0) this.ch[c].fill(0, this.len, this.len + gap);
+      this.ch[c].set(data[c], this.len + gap);
+    }
+    this.len += gap + frames;
   }
 
   truncate(at) {
@@ -213,27 +272,77 @@ class MonoBuffer {
     const n = Math.min(this.len, sample - this.start);
     if (n < 1 << 16 && n < this.len) return;
     if (n <= 0) return;
-    this.buf.copyWithin(0, n, this.len);
+    for (const b of this.ch) b.copyWithin(0, n, this.len);
     this.start += n;
     this.len -= n;
   }
 
-  read(from, out) {
+  read(c, from, out) {
+    const buf = this.ch[c];
     const off = from - this.start;
     for (let i = 0; i < out.length; i++) {
       const j = off + i;
-      out[i] = j >= 0 && j < this.len ? this.buf[j] : 0;
+      out[i] = j >= 0 && j < this.len ? buf[j] : 0;
     }
     return out;
   }
 
   #reserve(n) {
-    if (n <= this.buf.length) return;
-    let cap = this.buf.length;
+    const cur = this.ch[0].length;
+    if (n <= cur) return;
+    let cap = cur;
     while (cap < n) cap *= 2;
-    const next = new Float32Array(cap);
-    next.set(this.buf.subarray(0, this.len));
-    this.buf = next;
+    this.ch = this.ch.map((b) => {
+      const next = new Float32Array(cap);
+      next.set(b.subarray(0, this.len));
+      return next;
+    });
+  }
+}
+
+// One value per analysis step j, kept from `base` on.
+class Series {
+  base = 0;
+  len = 0;
+
+  constructor(Type) {
+    this.buf = new Type(1024);
+  }
+
+  get end() {
+    return this.base + this.len;
+  }
+
+  at(j) {
+    const i = j - this.base;
+    return i >= 0 && i < this.len ? this.buf[i] : 0;
+  }
+
+  reset(j) {
+    this.base = j;
+    this.len = 0;
+  }
+
+  push(v) {
+    if (this.len === this.buf.length) {
+      const next = new this.buf.constructor(this.buf.length * 2);
+      next.set(this.buf);
+      this.buf = next;
+    }
+    this.buf[this.len++] = v;
+  }
+
+  truncate(j) {
+    if (j <= this.base) this.reset(j);
+    else this.len = Math.min(this.len, j - this.base);
+  }
+
+  dropBefore(j) {
+    const n = Math.min(this.len, j - this.base);
+    if (n <= 0) return;
+    this.buf.copyWithin(0, n, this.len);
+    this.base += n;
+    this.len -= n;
   }
 }
 
@@ -254,14 +363,12 @@ function onsetBands(n, rate) {
   return map;
 }
 
-function downmix(pcm, channels) {
+function deinterleave(pcm, channels) {
   const frames = Math.floor(pcm.length / (4 * channels));
-  const out = new Float32Array(frames);
-  const scale = 1 / (2 ** 31 * channels);
+  const out = Array.from({ length: channels }, () => new Float32Array(frames));
+  const scale = 1 / 2 ** 31;
   for (let i = 0, p = 0; i < frames; i++) {
-    let s = 0;
-    for (let c = 0; c < channels; c++, p += 4) s += pcm.readInt32LE(p);
-    out[i] = s * scale;
+    for (let c = 0; c < channels; c++, p += 4) out[c][i] = pcm.readInt32LE(p) * scale;
   }
   return out;
 }
@@ -444,19 +551,41 @@ function refine(odf, m) {
 }
 
 // Sample-domain analysis of one timeline (one GroupStream epoch). Lazy: runs only as far as advance() is asked.
+// Every value combines channels by averaging their power, and each window stands alone: nothing is smoothed across
+// windows.
 export class Analyser {
   constructor(rate, { channels = 2 } = {}) {
     this.rate = rate;
     this.channels = channels;
     this.n = fftSize(rate);
     this.fft = new FFT(this.n);
-    this.mag = new Float64Array(this.n / 2 + 1);
+    this.pow = new Float64Array(this.n / 2 + 1);
+    this.chPow = new Float64Array(this.n / 2 + 1);
     this.win = new Float32Array(this.n);
-    this.aw = aWeightGains(this.n, rate);
+    const w = this.fft.window;
+    const sumW2 = w.reduce((s, x) => s + x * x, 0);
+    // |X_k|^2 * binScale over the one-sided spectrum adds up to the window-weighted mean square.
+    this.binScale = 2 / (this.n * sumW2);
+    this.energyWeights = w.map((x) => x * x / sumW2);
+    this.aw = new Float64Array(this.n / 2 + 1);
+    for (let k = 1; k <= this.n / 2; k++) this.aw[k] = aWeightGain(k * rate / this.n);
+    this.kBiquads = kWeightBiquads(rate);
+    this.kSettle = this.n;
+    this.maxWindow = this.n;
+    this.kx = new Float32Array(0);
+    this.kAcc = new Float64Array(0);
+    this.peakHop = Math.round(rate / PEAK_CHECKS_PER_S);
+    this.peakBaseline = Math.round(PEAK_BASELINE_S * rate / this.peakHop);
+    this.peakGap = PEAK_GAP_S * rate / this.peakHop;
+    this.energy = new Series(Float64Array);
+    this.peakNext = 0;
+    this.lastPeak = -Infinity;
+    this.peakFinal = 0;
     this.nOdf = this.n / 2;
     this.hop = this.nOdf / 4;
     this.fftOdf = new FFT(this.nOdf);
     this.magOdf = new Float64Array(this.nOdf / 2 + 1);
+    this.powOdf = new Float64Array(this.nOdf / 2 + 1);
     this.winOdf = new Float32Array(this.nOdf);
     this.odfBands = onsetBands(this.nOdf, rate);
     this.odfBandCount = Math.max(...this.odfBands) + 1;
@@ -466,34 +595,32 @@ export class Analyser {
     this.fps = rate / this.hop;
     // Calibrated on clicks (test/sendspin-visualizer.test.mjs): the log-flux peak leads the transient by about a quarter window.
     this.onsetOffset = Math.round(this.nOdf / 4);
-    this.mono = new MonoBuffer();
+    this.buf = new Timeline(channels);
     this.ended = false;
     this.segments = [];
     this.events = [];
-    this.needs = { display: false, onsets: false, rate: 1, spectra: new Map() };
+    this.needs = { frames: false, power: false, windows: new Set(), beats: false, peaks: false, rate: 1, spectra: new Map() };
     this.nextCentre = 0;
-    this.smooth = { loud: null, spectra: new Map(), fIdx: -1 };
-    this.odf = new Float32Array(1024);
-    this.odfBase = 0;
-    this.odfLen = 0;
+    this.odf = new Series(Float32Array);
     this.yA = new Float64Array(this.odfBandCount);
     this.yB = new Float64Array(this.odfBandCount);
     this.prevY = null;
-    this.peakNext = 0;
-    this.lastPeak = -Infinity;
-    this.runMax = 0;
     this.tracker = new BeatTracker(this.fps);
     this.beatFinal = 0;
-    this.peakFinal = 0;
   }
 
   get decodedEnd() {
-    return this.mono.end;
+    return this.buf.end;
+  }
+
+  // Loudness covers about 40 ms, or the time between two frames at the client's rate_max when that is longer.
+  loudnessWindow(rateMax) {
+    return Math.max(this.n, Math.ceil(this.rate / rateMax));
   }
 
   push(item) {
     if (item.trackStart) this.segment(item.sample, trackBpm(item.track));
-    this.mono.append(item.sample, downmix(item.pcm, this.channels));
+    this.buf.append(item.sample, deinterleave(item.pcm, this.channels));
   }
 
   segment(sample, bpm) {
@@ -505,45 +632,53 @@ export class Analyser {
     this.ended = true;
   }
 
-  configure({ display, onsets, rate, spectra }) {
-    if (onsets && !this.needs.onsets) {
+  configure({ frames = false, power = false, windows = new Set(), beats = false, peaks = false, rate = 1, spectra = new Map() }) {
+    if (beats && !this.needs.beats) {
       const j = Math.ceil(this.nextCentre / this.hop);
-      this.odfBase = j;
-      this.odfLen = 0;
+      this.odf.reset(j);
       this.prevY = j <= 0 ? this.yB.fill(0) : null;
-      this.peakNext = j;
-      this.lastPeak = -Infinity;
       this.tracker.reset(j, this.#segmentAt(j * this.hop)?.bpm ?? null);
       this.beatFinal = j * this.hop;
-      this.peakFinal = j * this.hop;
+    }
+    // Starts from the oldest audio still held, so a client joining now gets the peaks still ahead of it.
+    if (peaks && !this.needs.peaks) {
+      this.peakNext = Math.max(0, Math.ceil(this.buf.start / this.peakHop));
+      this.energy.reset(this.peakNext);
+      this.lastPeak = -Infinity;
+      this.peakFinal = this.peakNext * this.peakHop;
     }
     for (const [key, sp] of spectra) {
-      if (!this.needs.spectra.has(key)) this.needs.spectra.set(key, { sp, bands: bandMap(sp, this.n, this.rate) });
+      if (!this.needs.spectra.has(key)) this.needs.spectra.set(key, { sp, bands: binWeights(sp, this.n, this.rate) });
     }
     for (const key of [...this.needs.spectra.keys()]) if (!spectra.has(key)) this.needs.spectra.delete(key);
-    this.needs.display = display;
-    this.needs.onsets = onsets;
-    this.needs.rate = rate;
+    this.maxWindow = Math.max(this.n, ...windows);
+    if (windows.size && this.kx.length !== this.kSettle + this.maxWindow) {
+      this.kx = new Float32Array(this.kSettle + this.maxWindow);
+      this.kAcc = new Float64Array(this.kSettle + this.maxWindow);
+    }
+    this.needs = { ...this.needs, frames, power, windows, beats, peaks, rate };
   }
 
   // A timeline cut: everything from `cut` on is replaced by new audio (GroupStream.replaceUpcoming).
   truncate(cut) {
-    this.mono.truncate(cut);
+    this.buf.truncate(cut);
     this.ended = false;
     this.segments = this.segments.filter((s) => s.sample < cut);
     this.events = this.events.filter((e) => e.sample < cut);
-    if (this.nextCentre >= cut) {
-      this.nextCentre = Math.min(this.nextCentre, this.#gridAtOrAfter(cut));
-      this.smooth = { loud: null, spectra: new Map(), fIdx: -1 };
+    if (this.nextCentre >= cut) this.nextCentre = Math.min(this.nextCentre, this.#gridAtOrAfter(cut));
+    const jp = Math.ceil(cut / this.peakHop);
+    if (this.peakNext > jp) {
+      this.peakNext = jp;
+      this.energy.truncate(jp);
     }
+    const peaks = this.events.filter((e) => e.kind === KIND.peak);
+    this.lastPeak = peaks.length ? peaks.at(-1).sample / this.peakHop : -Infinity;
+    this.peakFinal = Math.min(this.peakFinal, cut);
     const j = Math.ceil(cut / this.hop);
-    if (this.odfBase + this.odfLen > j) {
-      this.#truncateOdf(j);
+    if (this.odf.end > j) {
+      this.odf.truncate(j);
       this.prevY = null;
     }
-    this.peakNext = Math.min(this.peakNext, j);
-    const peaks = this.events.filter((e) => e.kind === KIND.peak);
-    this.lastPeak = peaks.length ? (peaks.at(-1).sample - this.onsetOffset) / this.hop : -Infinity;
     const beats = this.events.filter((e) => e.kind === KIND.beat);
     const lastBeat = beats.at(-1);
     const seg = this.#segmentAt(cut - 1);
@@ -552,10 +687,9 @@ export class Analyser {
       this.tracker.tau = lastBeat.tau;
       this.tracker.coast = 0;
     } else {
-      this.tracker.reset(Math.max(this.odfBase, Math.ceil((seg?.sample ?? 0) / this.hop)), seg?.bpm ?? null);
+      this.tracker.reset(Math.max(this.odf.base, Math.ceil((seg?.sample ?? 0) / this.hop)), seg?.bpm ?? null);
     }
     this.beatFinal = Math.min(this.beatFinal, cut);
-    this.peakFinal = Math.min(this.peakFinal, cut);
   }
 
   #gridAtOrAfter(sample) {
@@ -568,31 +702,30 @@ export class Analyser {
   // Events with a sample before the returned bound are final for clients that asked for `types`.
   finalFor(types) {
     let f = Infinity;
-    if (types.some((t) => PERIODIC.includes(t))) f = Math.min(f, this.ended && this.nextCentre >= this.mono.end ? Infinity : Math.round(this.nextCentre));
+    if (types.some((t) => PERIODIC.includes(t))) f = Math.min(f, this.ended && this.nextCentre >= this.buf.end ? Infinity : Math.round(this.nextCentre));
     if (types.includes('peak')) f = Math.min(f, this.peakFinal);
     if (types.includes('beat')) f = Math.min(f, this.beatFinal);
     return f;
   }
 
   advance(target) {
-    const end = this.mono.end;
-    if (this.needs.display) {
-      const limit = this.ended ? end : end - this.n / 2;
-      const stop = Math.min(target, limit);
+    const end = this.buf.end;
+    if (this.needs.frames) {
+      const half = Math.max(this.n / 2, this.needs.windows.size ? Math.ceil(this.maxWindow / 2) : 0);
+      const stop = Math.min(target, this.ended ? end : end - half);
       const step = this.rate / this.needs.rate;
       while (this.nextCentre < stop) {
-        this.#frame(Math.round(this.nextCentre), step);
+        this.#frame(Math.round(this.nextCentre));
         this.nextCentre += step;
       }
       if (this.ended && this.nextCentre >= end) this.nextCentre = Math.max(this.nextCentre, end);
     } else {
       this.nextCentre = Math.max(this.nextCentre, Math.min(target, end));
     }
-    if (this.needs.onsets) this.#onsets(target);
-    else {
-      this.beatFinal = Infinity;
-      this.peakFinal = Infinity;
-    }
+    if (this.needs.peaks) this.#peaks(target);
+    else this.peakFinal = Infinity;
+    if (this.needs.beats) this.#onsets(target);
+    else this.beatFinal = Infinity;
   }
 
   idle(sample) {
@@ -601,17 +734,12 @@ export class Analyser {
   }
 
   prune(beforeSample) {
-    this.mono.dropBefore(beforeSample - 2 * this.n);
+    this.buf.dropBefore(beforeSample - 2 * this.n - this.kSettle - this.maxWindow);
     let i = 0;
     while (i < this.events.length && this.events[i].sample < beforeSample) i++;
     if (i) this.events.splice(0, i);
-    const keepJ = Math.floor((beforeSample - 2 * this.n) / this.hop) - Math.ceil((TEMPO_BACK_S + 1) * this.fps);
-    const drop = Math.min(this.odfLen, keepJ - this.odfBase);
-    if (drop > 0) {
-      this.odf.copyWithin(0, drop, this.odfLen);
-      this.odfBase += drop;
-      this.odfLen -= drop;
-    }
+    this.energy.dropBefore(Math.floor((beforeSample - 2 * this.n) / this.peakHop) - this.peakBaseline);
+    this.odf.dropBefore(Math.floor((beforeSample - 2 * this.n) / this.hop) - Math.ceil((TEMPO_BACK_S + 1) * this.fps));
   }
 
   #segmentAt(sample) {
@@ -620,101 +748,152 @@ export class Analyser {
     return s;
   }
 
-  #frame(centre, step) {
-    const { n, mag, aw } = this;
-    this.fft.magnitudes(this.mono.read(centre - n / 2, this.win), mag);
-    mag[0] = 0;
-    let power = 0;
-    let idx = 1;
-    for (let k = 1; k <= n / 2; k++) {
-      mag[k] *= aw[k];
-      power += mag[k] * mag[k];
-      if (mag[k] > mag[idx]) idx = k;
-    }
-    const alpha = 1 - Math.exp(-(step / this.rate) * 1000 / SMOOTH_MS);
-    const ema = (prev, v) => (prev === null ? v : prev + alpha * (v - prev));
-    const rmsRatio = Math.sqrt(2 * power) / n / Math.sqrt(3 / 16);
-    this.smooth.loud = ema(this.smooth.loud, dbScale(rmsRatio) / 65535);
-    const s = this.smooth;
-    if (s.fIdx > 0 && idx !== s.fIdx && mag[idx] < F_PEAK_SWITCH * mag[s.fIdx]) idx = s.fIdx;
-    s.fIdx = idx;
-    let freq = 0;
+  #frame(centre) {
+    let freq = null;
     let amp = 0;
-    const ref = n / 4;
-    if (mag[idx] / ref >= 1e-3) {
-      let delta = 0;
-      if (idx > 1 && idx < n / 2) {
-        const a = Math.log(mag[idx - 1] + 1e-20);
-        const b = Math.log(mag[idx]);
-        const c = Math.log(mag[idx + 1] + 1e-20);
-        const d = a - 2 * b + c;
-        if (d < 0) delta = Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / d));
-      }
-      freq = Math.max(0, Math.min(65535, Math.round((idx + delta) * this.rate / n)));
-      amp = freq ? dbScale(mag[idx] / ref) : 0;
+    let spectra = new Map();
+    if (this.needs.power) {
+      this.#powerSpectrum(centre);
+      ({ freq, amp } = this.#fPeak());
+      spectra = this.#spectra();
     }
-    const spectra = this.#spectra(alpha);
     insertSorted(this.events, {
-      key: centre * 4 + KIND.frame, sample: centre, kind: KIND.frame,
-      loudness: Math.round(this.smooth.loud * 65535), freq, amp, spectra,
+      key: centre * 4 + KIND.frame, sample: centre, kind: KIND.frame, loudness: this.#loudness(centre), freq, amp, spectra,
     });
   }
 
-  #spectra(alpha) {
-    const { mag, n } = this;
-    const ref = n / 4;
+  // Power per FFT bin of the Hann window centred on `centre`, averaged over channels; the bins add up to the
+  // window-weighted mean square, so a full-scale square wave sums to 1 (0 dB).
+  #powerSpectrum(centre) {
+    const { n, pow, chPow, channels } = this;
+    pow.fill(0);
+    for (let c = 0; c < channels; c++) {
+      this.fft.power(this.buf.read(c, centre - n / 2, this.win), chPow);
+      for (let k = 0; k <= n / 2; k++) pow[k] += chPow[k];
+    }
+    const scale = this.binScale / channels;
+    for (let k = 0; k <= n / 2; k++) pow[k] *= scale;
+    pow[0] /= 2;
+    pow[n / 2] /= 2;
+  }
+
+  // The dominant FFT bin after A-weighting. Its level sums the A-weighted power within two bins of it, which holds
+  // all but 0.002 dB of a sine's Hann main lobe wherever the sine falls between bins.
+  #fPeak() {
+    const { pow, aw, n } = this;
+    const weighted = (k) => pow[k] * aw[k];
+    let idx = 1;
+    for (let k = 2; k <= n / 2; k++) if (weighted(k) > weighted(idx)) idx = k;
+    let power = 0;
+    for (let k = Math.max(0, idx - 2); k <= Math.min(n / 2, idx + 2); k++) power += weighted(k);
+    let delta = 0;
+    if (idx < n / 2 && weighted(idx) > 0) {
+      const a = Math.log(weighted(idx - 1) + 1e-30);
+      const b = Math.log(weighted(idx));
+      const c = Math.log(weighted(idx + 1) + 1e-30);
+      const d = a - 2 * b + c;
+      if (d < 0) delta = Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / d));
+    }
+    const amp = dbScale(power);
+    const freq = amp ? Math.min(65535, Math.round((idx + delta) * this.rate / n)) : 0;
+    return { freq, amp: freq ? amp : 0 };
+  }
+
+  // Unweighted: each display bin sums the power of the FFT bins it overlaps, split by overlap in Hz.
+  #spectra() {
+    const { pow } = this;
     const spectra = new Map();
     for (const [key, { bands }] of this.needs.spectra) {
-      const prev = this.smooth.spectra.get(key);
-      const vals = new Float64Array(bands.length);
       const out = new Array(bands.length);
       for (let i = 0; i < bands.length; i++) {
-        const b = bands[i];
+        const { ks, ws } = bands[i];
         let p = 0;
-        if (b.hi >= b.lo) for (let k = b.lo; k <= b.hi; k++) p += mag[k] * mag[k];
-        else if (b.at > 0) {
-          const k = Math.floor(b.at);
-          const m = mag[k] + (b.at - k) * (mag[k + 1] - mag[k]);
-          p = m * m;
-        }
-        const v = dbScale(Math.sqrt(p) / ref) / 65535;
-        vals[i] = prev ? prev[i] + alpha * (v - prev[i]) : v;
-        out[i] = Math.round(vals[i] * 65535);
+        for (let m = 0; m < ks.length; m++) p += ws[m] * pow[ks[m]];
+        out[i] = dbScale(p);
       }
-      this.smooth.spectra.set(key, vals);
       spectra.set(key, out);
     }
     return spectra;
   }
 
-  #odfAt = (j) => {
-    const i = j - this.odfBase;
-    return i >= 0 && i < this.odfLen ? this.odf[i] : 0;
-  };
-
-  #truncateOdf(j) {
-    this.odfLen = Math.max(0, Math.min(this.odfLen, j - this.odfBase));
+  // K-weighted mean square (ITU-R BS.1770 filter and -0.691 dB offset, channels averaged) over each requested window
+  // centred on `centre`. The filter runs from rest over kSettle earlier samples so it has settled by the window.
+  #loudness(centre) {
+    const out = new Map();
+    const { windows } = this.needs;
+    if (!windows.size) return out;
+    const { kx, kAcc, kSettle, maxWindow, channels } = this;
+    const from = centre - Math.floor(maxWindow / 2) - kSettle;
+    kAcc.fill(0);
+    for (let c = 0; c < channels; c++) addKWeightedPower(this.buf.read(c, from, kx), this.kBiquads, kAcc, K_OFFSET / channels);
+    for (const w of windows) {
+      const a = kSettle + Math.floor(maxWindow / 2) - Math.floor(w / 2);
+      let s = 0;
+      for (let i = a; i < a + w; i++) s += kAcc[i];
+      out.set(w, dbScale(s / w));
+    }
+    return out;
   }
 
-  #pushOdf(v) {
-    if (this.odfLen === this.odf.length) {
-      const next = new Float32Array(this.odf.length * 2);
-      next.set(this.odf);
-      this.odf = next;
+  // Unweighted energy of the Hann window centred on `centre`, as a mean square averaged over channels.
+  #energyAt(centre) {
+    const { n, energyWeights: w } = this;
+    let e = 0;
+    for (let c = 0; c < this.channels; c++) {
+      const x = this.buf.read(c, centre - n / 2, this.win);
+      for (let i = 0; i < n; i++) e += w[i] * x[i] * x[i];
     }
-    this.odf[this.odfLen++] = v;
+    return e / this.channels;
+  }
+
+  // Every peakHop: a peak when the energy is more than PEAK_RATIO above its mean over the preceding ~300 ms, at
+  // least PEAK_GAP_S after the previous one; strength grows linearly with that ratio from 1 at 1.6 to 255 at 7.6.
+  #peaks(target) {
+    const { peakHop: hop, energy } = this;
+    const end = this.buf.end;
+    const stop = Math.min(target, this.ended ? end : end - this.n / 2);
+    for (; this.peakNext * hop < stop; this.peakNext++) {
+      const j = this.peakNext;
+      const e = this.#energyAt(j * hop);
+      const from = Math.max(energy.base, j - this.peakBaseline);
+      let sum = 0;
+      for (let i = from; i < j; i++) sum += energy.at(i);
+      energy.push(e);
+      if (j <= from || j - this.lastPeak < this.peakGap) continue;
+      const ratio = e / Math.max(sum / (j - from), 1e-12);
+      if (ratio <= PEAK_RATIO) continue;
+      this.lastPeak = j;
+      const strength = Math.min(255, Math.max(1, Math.round(1 + 254 * (ratio - PEAK_RATIO) / (PEAK_RATIO_MAX - PEAK_RATIO))));
+      const sample = j * hop;
+      insertSorted(this.events, { key: sample * 4 + KIND.peak, sample, kind: KIND.peak, strength });
+    }
+    this.peakFinal = this.ended && this.peakNext * hop >= end ? Infinity : this.peakNext * hop;
+  }
+
+  #odfAt = (j) => this.odf.at(j);
+
+  // Onset curve on per-band magnitudes, the power of the channels averaged.
+  #odfMagnitudes(from) {
+    const { magOdf, powOdf, channels } = this;
+    magOdf.fill(0);
+    for (let c = 0; c < channels; c++) {
+      this.fftOdf.power(this.buf.read(c, from, this.winOdf), powOdf);
+      for (let k = 0; k < magOdf.length; k++) magOdf[k] += powOdf[k];
+    }
+    for (let k = 0; k < magOdf.length; k++) magOdf[k] = Math.sqrt(magOdf[k] / channels);
+    return magOdf;
   }
 
   #onsets(target) {
-    const { nOdf, hop, magOdf } = this;
-    const end = this.mono.end;
+    const { nOdf, hop } = this;
+    const end = this.buf.end;
     const limit = Math.min(target + LOOKAHEAD_S * this.rate, this.ended ? end + nOdf / 2 : end - nOdf / 2);
     const { odfBands, bandSum, bandWidth, odfBandCount: nb } = this;
     const g = ODF_GAMMA / (nOdf / 4);
-    for (let j = this.odfBase + this.odfLen; j * hop < limit; j = this.odfBase + this.odfLen) {
-      this.fftOdf.magnitudes(this.mono.read(j * hop - nOdf / 2, this.winOdf), magOdf);
+    for (let j = this.odf.end; j * hop < limit; j = this.odf.end) {
+      const mag = this.#odfMagnitudes(j * hop - nOdf / 2);
       bandSum.fill(0);
-      for (let k = 1; k <= nOdf / 2; k++) if (odfBands[k] >= 0) bandSum[odfBands[k]] += magOdf[k];
+      for (let k = 1; k <= nOdf / 2; k++) if (odfBands[k] >= 0) bandSum[odfBands[k]] += mag[k];
       const prev = this.prevY;
       const y = prev === this.yA ? this.yB : this.yA;
       let flux = 0;
@@ -723,37 +902,10 @@ export class Analyser {
         if (prev && y[b] > prev[b]) flux += y[b] - prev[b];
       }
       this.prevY = y;
-      this.#pushOdf(flux / nb);
+      this.odf.push(flux / nb);
     }
-    const avail = this.odfBase + this.odfLen;
-    const done = this.ended && avail * hop >= end;
-    this.#peaks(avail, done);
-    this.#beats(avail, done);
-  }
-
-  #peaks(avail, done) {
-    const odf = this.#odfAt;
-    const gap = PEAK_GAP_MS / 1000 * this.fps;
-    const decay = 0.5 ** (1 / (PEAK_HALF_LIFE_S * this.fps));
-    const stop = done ? avail : avail - 3;
-    for (; this.peakNext < stop; this.peakNext++) {
-      const j = this.peakNext;
-      const v = odf(j);
-      this.runMax = Math.max(v, this.runMax * decay);
-      let isMax = v > ACTIVITY;
-      for (let i = j - 3; isMax && i <= j + 3; i++) if (i !== j && (odf(i) > v || (i < j && odf(i) === v))) isMax = false;
-      if (!isMax || j - this.lastPeak < gap) continue;
-      let mean = 0;
-      for (let i = j - 30; i <= j + 3; i++) mean += odf(i);
-      mean /= 34;
-      const thr = mean + Math.max(ACTIVITY, 0.1 * this.runMax);
-      if (v < thr) continue;
-      this.lastPeak = j;
-      const strength = Math.max(1, Math.min(255, Math.round(255 * (v - mean) / Math.max(this.runMax, 1e-9))));
-      const sample = j * this.hop + this.onsetOffset;
-      insertSorted(this.events, { key: sample * 4 + KIND.peak, sample, kind: KIND.peak, strength });
-    }
-    this.peakFinal = done ? Infinity : this.peakNext * this.hop + this.onsetOffset - this.hop;
+    const avail = this.odf.end;
+    this.#beats(avail, this.ended && avail * hop >= end);
   }
 
   #beats(avail, done) {
@@ -767,7 +919,7 @@ export class Analyser {
       const { beats, final } = this.tracker.run(odf, avail, done, segEnd);
       for (const { frame, tau } of beats) {
         const sample = Math.max(0, Math.round(frame * this.hop) + this.onsetOffset);
-        if (done && sample >= this.mono.end) continue;
+        if (done && sample >= this.buf.end) continue;
         insertSorted(this.events, { key: sample * 4 + KIND.beat, sample, kind: KIND.beat, frame, tau });
       }
       if (next && final >= segEnd && (avail >= segEnd || done)) {
@@ -988,8 +1140,11 @@ export class RoomVisualizer {
     for (const c of live) if (c.types.includes('spectrum')) spectra.set(spectrumKey(c.spectrum), c.spectrum);
     const periodic = live.filter((c) => c.types.some((t) => PERIODIC.includes(t)));
     an.configure({
-      display: PERIODIC.some((t) => types.has(t)),
-      onsets: types.has('beat') || types.has('peak'),
+      frames: PERIODIC.some((t) => types.has(t)),
+      power: types.has('f_peak') || types.has('spectrum'),
+      windows: new Set(live.filter((c) => c.types.includes('loudness')).map((c) => an.loudnessWindow(c.rate_max))),
+      beats: types.has('beat'),
+      peaks: types.has('peak'),
       rate: periodic.length ? Math.max(...periodic.map((c) => c.rate_max)) : 1,
       spectra,
     });
@@ -1024,8 +1179,10 @@ export class RoomVisualizer {
     if (e.kind === KIND.peak) return types.includes('peak') ? [encodeVisPeak(ts, e.strength)] : [];
     if (ts - v.lastPeriodicTs < 1_000_000 / v.config.rate_max - 100) return [];
     const out = [];
-    if (types.includes('loudness')) out.push(encodeVisLoudness(ts, e.loudness));
-    if (types.includes('f_peak')) out.push(encodeVisFPeak(ts, e.freq, e.amp));
+    // A frame analysed before this client's request arrived may lack its window or its power spectrum.
+    const loudness = e.loudness.get(this.#an.loudnessWindow(v.config.rate_max)) ?? e.loudness.values().next().value;
+    if (types.includes('loudness') && loudness !== undefined) out.push(encodeVisLoudness(ts, loudness));
+    if (types.includes('f_peak') && e.freq !== null) out.push(encodeVisFPeak(ts, e.freq, e.amp));
     if (types.includes('spectrum')) {
       const bins = e.spectra.get(spectrumKey(v.config.spectrum));
       if (bins) out.push(encodeVisSpectrum(ts, bins));

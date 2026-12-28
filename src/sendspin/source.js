@@ -294,10 +294,14 @@ export class LiveResampler {
 // FLAC (and PCM at another rate) goes through one long-lived ffmpeg per input stream: codec header first, then
 // the chunks as they come; out comes float stereo at the room's rate. ffmpeg's own resampler does the nominal
 // rate change; LiveResampler only the clock error.
+// spec: channels are in FLAC order for every codec (RFC 9639 9.1.3); raw PCM needs the layout spelled out, since
+// ffmpeg's default for 3 and 4 channels is 2.1 and 4.0.
+const FLAC_LAYOUTS = ['mono', 'stereo', '3.0', 'quad', '5.0', '5.1', '6.1', '7.1'];
+
 function createFfmpegDecoder({ fmt, outRate, onPcm, onError, ffmpeg = ffmpegBin() }) {
   const input = fmt.codec === 'flac'
     ? ['-f', 'flac']
-    : ['-f', `s${fmt.bitDepth}le`, '-ar', String(fmt.rate), '-ac', String(fmt.channels)];
+    : ['-f', `s${fmt.bitDepth}le`, '-ar', String(fmt.rate), '-ch_layout', FLAC_LAYOUTS[fmt.channels - 1]];
   const args = [
     '-hide_banner', '-nostdin', '-loglevel', 'error', '-probesize', '32', '-analyzeduration', '0', '-fflags', 'nobuffer',
     ...input, '-i', 'pipe:0',
@@ -423,7 +427,7 @@ export class SourceSession {
       if (this.resampler === rs) rs.push(frames);
     };
     const onError = (err) => this.#log?.warn?.(`[sendspin] ${this.clientId.slice(0, 8)} source decode: ${cleanText(err.message, 200)}`);
-    this.#decoder = fmt.codec === 'pcm' && fmt.rate === rs.rate
+    this.#decoder = fmt.codec === 'pcm' && fmt.rate === rs.rate && fmt.channels <= 2
       ? createPcmDecoder({ fmt, onPcm })
       : createFfmpegDecoder({ fmt, outRate: rs.rate, onPcm, onError, ffmpeg: this.#ffmpeg });
   }
@@ -612,6 +616,7 @@ export class SourceManager {
     on('source-start', (format) => s.onStart(format));
     on('source-end', (why) => {
       s.onEnd();
+      if (why === 'unsupported_format') s.lastError = 'unsupported_format';
       if (s.roomId) {
         this.#log?.info?.(`[sendspin] ${s.clientId.slice(0, 8)} ended its line-in (${why})`);
         this.stop(s.clientId);

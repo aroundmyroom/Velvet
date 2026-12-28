@@ -457,11 +457,16 @@ analyses each room's audio once and sends every device only what it asked for:
 
 | Data | What it is |
 |---|---|
-| `loudness` | Overall loudness, A-weighted (weighted like the ear), −60 to 0 dB |
+| `loudness` | Overall loudness, K-weighted as in broadcast loudness meters (ITU-R BS.1770), −60 to 0 dB |
 | `spectrum` | Up to 1024 bars between the frequencies the device picks, on a mel, log or linear scale |
-| `f_peak` | The loudest frequency and its level (often a harmonic, not the note being played) |
+| `f_peak` | The loudest frequency as the ear weighs it (A-weighted) and its level (often a harmonic, not the note being played) |
 | `peak` | A hit: drums, a cymbal, any sharp attack, with a strength for the flash |
 | `beat` | The musical beat |
+
+Levels follow the Sendspin definitions: 0 dB is a full-scale square wave (a
+full-scale sine reads −3 dB), the channels are combined by averaging their
+power, the spectrum is unweighted, and every frame stands on its own: nothing
+is smoothed over earlier frames, so a device can smooth it the way it likes.
 
 The device chooses the frame rate (up to 60 per second). Every value is
 stamped with the moment its audio is heard, on the same clock as the music, so
@@ -525,8 +530,11 @@ off for an input with hum on it, which reports a signal all day.
   own input while it streams (it would echo it with the room's delay); it plays
   again when the line-in stops.
 - Inputs in PCM (16/24/32-bit) and FLAC are accepted, any sample rate up to
-  384 kHz and up to 8 channels (the first two are used). Opus input is not
-  offered.
+  384 kHz and up to 8 channels (more than two are mixed down to stereo in the
+  standard FLAC/WAV channel order). Opus input is not offered. A device that
+  starts in a format Velvet cannot play is asked once to start again in
+  another; if it sends an unplayable format a second time the line-in stops
+  and the admin page shows *unsupported format*.
 - Input is bounded: a chunk must be 1–150 ms of audio and no larger than that
   audio uncompressed; a FLAC frame larger than the stream's declared maximum
   block size closes the device's connection. If the decoder stays more than
@@ -702,8 +710,10 @@ reconnect.
 **A speaker says "Waiting for server" after a PC slept or Wi-Fi dropped.**
 Velvet calls a paired or allowed speaker back every 30 seconds at its last
 address, so it should reconnect within half a minute of being reachable
-again. It does not call back a speaker that switched to another server or was
-disconnected or unpaired on purpose; connect it again from the Speakers card.
+again. It does not call back a speaker that switched to another server, left
+for a reason it did not give, or was disconnected or unpaired on purpose, not
+even when the speaker announces itself on the network again; connect it again
+from the Speakers card.
 If the speaker's address changed, add it by address.
 
 ---

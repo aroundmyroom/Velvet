@@ -49,3 +49,20 @@ test('artwork is fitted inside the channel size with black padding, never croppe
   const colors = await art.colorFor(item);
   assert.ok(colors.primary[0] > 200 && colors.primary[1] < 60);
 });
+
+test('artwork is a baseline YCbCr JPEG or an 8-bit non-interlaced PNG, whatever the cover was', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'sendspin-art-'));
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  const solid = { width: 64, height: 64, channels: 3, background: '#336699' };
+  await sharp({ create: solid }).toColourspace('rgb16').png({ progressive: true }).toFile(path.join(dir, 'deep.png'));
+  await sharp({ create: solid }).toColourspace('cmyk').jpeg({ progressive: true }).toFile(path.join(dir, 'cmyk.jpg'));
+  await sharp(Buffer.alloc(64 * 64, 128), { raw: { width: 64, height: 64, channels: 1 } }).png().toFile(path.join(dir, 'grey.png'));
+  const art = createArtwork({ artDir: dir });
+  for (const aaFile of ['deep.png', 'cmyk.jpg', 'grey.png']) {
+    const item = { file: path.join(dir, `${aaFile}.flac`), meta: { aaFile } };
+    const jpeg = await sharp(await art.artworkFor(item, { source: 'album', format: 'jpeg', width: 32, height: 32 })).metadata();
+    assert.deepEqual([jpeg.format, jpeg.space, jpeg.channels, jpeg.isProgressive], ['jpeg', 'srgb', 3, false], aaFile);
+    const png = await sharp(await art.artworkFor(item, { source: 'album', format: 'png', width: 32, height: 32 })).metadata();
+    assert.deepEqual([png.format, png.depth, png.isProgressive], ['png', 'uchar', false], aaFile);
+  }
+});

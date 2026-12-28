@@ -252,7 +252,7 @@ test('a client abort of a held-back attempt leaves pairing without a pair/abort 
   const entryDeadline = server.getPairingStatus(c.clientId).deadline;
   assert.ok(entryDeadline > Date.now() + 300_000, 'gesture timeout');
   c.inbox.length = 0;
-  c.send('pair/abort', { reason: 'attempt_timeout' });
+  c.send('pair/abort', { reason: 'attempt_timeout', pairing_index: c.pairingIndex });
   const s = await status(server, c.clientId, 'aborted');
   assert.equal(s.reason, 'attempt_timeout');
   await c.expect('server/activate', (x) => !x.activities.includes('pairing'));

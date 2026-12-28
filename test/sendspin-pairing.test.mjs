@@ -336,12 +336,15 @@ test('server enforces the round limit even when the client keeps retrying', () =
   assert.equal(l.client.abortReason, 'pairing_code_mismatch');
 });
 
-test('pending message is plain text truncated to 200 UTF-8 bytes; second pending is a protocol error', () => {
-  const a = createPairingAttempt({ method: METHODS.STATIC, suite: SUITES[0], handshakeHash: crypto.randomBytes(32), pairingIndex: 1, clientId: CLIENT_ID });
-  const s = a.onMessage('client/pair-pending', { pairing_index: 1, message: '€'.repeat(100) });
-  assert.equal(Buffer.byteLength(s.event.message), 198);
-  assert.ok(Buffer.byteLength(s.event.message) <= PENDING_MESSAGE_MAX_BYTES);
+test('pending message is plain text of at most 200 UTF-8 bytes; longer, or a second pending, is a protocol error', () => {
+  const mk = () => createPairingAttempt({ method: METHODS.STATIC, suite: SUITES[0], handshakeHash: crypto.randomBytes(32), pairingIndex: 1, clientId: CLIENT_ID });
+  const a = mk();
+  const s = a.onMessage('client/pair-pending', { pairing_index: 1, message: `Press\u0000 the\u009b button ${'€'.repeat(60)}` });
+  assert.equal(s.event.message, `Press the button ${'€'.repeat(60)}`, 'control characters removed');
   assert.throws(() => a.onMessage('client/pair-pending', { pairing_index: 1 }), PairingProtocolError);
+  assert.throws(() => mk().onMessage('client/pair-pending', { pairing_index: 1, message: '€'.repeat(67) }), /200 bytes/);
+  assert.ok(Buffer.byteLength('€'.repeat(67)) > PENDING_MESSAGE_MAX_BYTES);
+  assert.throws(() => mk().onMessage('client/pair-pending', { pairing_index: 1, message: 7 }), PairingProtocolError);
 });
 
 test('timeouts: deadlines per phase and expire()', () => {
@@ -379,6 +382,13 @@ test('client pair/abort ends the attempt; leftovers before client/pair-init are 
   ]) assert.equal(a.onMessage(type, payload).event.kind, 'ignored', type);
   assert.deepEqual(a.onMessage('pair/abort', { reason: 'concurrent_attempt' }).event, { kind: 'aborted', reason: 'concurrent_attempt', by: 'client' });
   assert.deepEqual(mk(1).onMessage('pair/abort', { reason: 'attempt_timeout' }).event.kind, 'aborted');
+  // spec: with pairing_index, a lower value is a leftover whatever the reason; a higher one is a protocol error.
+  assert.equal(mk(2).onMessage('pair/abort', { reason: 'user_cancelled', pairing_index: 1 }).event.kind, 'ignored');
+  assert.equal(mk(2).onMessage('pair/abort', { reason: 'attempt_timeout', pairing_index: 2 }).event.kind, 'aborted');
+  assert.throws(() => mk(2).onMessage('pair/abort', { reason: 'user_cancelled', pairing_index: 3 }), /ahead/);
+  assert.throws(() => mk(2).onMessage('pair/abort', { reason: 'user_cancelled', pairing_index: '2' }), PairingProtocolError);
+  assert.throws(() => mk(2).onMessage('pair/abort', { pairing_index: 2 }), /reason/);
+  assert.equal(mk(2).onMessage('pair/abort', { reason: 'some_future_reason', pairing_index: 2 }).event.reason, 'some_future_reason');
   assert.throws(() => mk(1).onMessage('client/pair-init', { pairing_index: 2, commit_B: 'x' }), /ahead/);
   assert.throws(() => mk(1).onMessage('client/pair-init', { pairing_index: 1 }), /commit_B/);
   assert.throws(() => mk(1).onMessage('client/pair-init', { pairing_index: 1, commit_B: 'short' }), /commit_B/);

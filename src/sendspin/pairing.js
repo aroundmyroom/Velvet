@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { SENTINEL_PSK, pskId, encodeKeyId, isKeyId } from './keys.js';
 import { sha256 } from './noise.js';
+import { plainText } from './connection.js';
 
 export const METHODS = Object.freeze({
   PAIRING_PSK: 'pairing_psk',
@@ -534,9 +535,16 @@ class PairingAttempt {
     }
   }
 
+  // spec: a lower pairing_index is a leftover from a superseded pairing (ignored), a higher one a protocol error.
+  // aiosendspin does not send the index on pair/abort yet; without it the old leftover guess still applies.
   #onAbort(payload) {
-    const reason = typeof payload.reason === 'string' ? payload.reason.slice(0, 64) : 'unknown';
-    if (!this.#initSeen && this.#o.pairingIndex > 1 && LEFTOVER_ABORTS.has(reason)) return step([], { kind: 'ignored' });
+    if (typeof payload.reason !== 'string') throw new PairingProtocolError('pair/abort without a reason string');
+    const reason = plainText(payload.reason).slice(0, 64);
+    if (payload.pairing_index === undefined) {
+      if (!this.#initSeen && this.#o.pairingIndex > 1 && LEFTOVER_ABORTS.has(reason)) return step([], { kind: 'ignored' });
+    } else if (!this.#checkIndex('pair/abort', payload)) {
+      return step([], { kind: 'ignored' });
+    }
     if (reason === ABORT_REASONS.PAIRING_CODE_MISMATCH && this.#o.method === METHODS.STATIC) this.cooldown.fail();
     return this.#end(reason, 'client');
   }
@@ -564,9 +572,13 @@ class PairingAttempt {
   #onPending(payload) {
     if (this.#o.method === METHODS.PAIRING_PSK) throw new PairingProtocolError('client/pair-pending is not part of the Pairing PSK flow');
     if (this.#pendingSeen) throw new PairingProtocolError('second client/pair-pending');
+    const { message } = payload;
+    if (message !== undefined && (typeof message !== 'string' || Buffer.byteLength(message) > PENDING_MESSAGE_MAX_BYTES)) {
+      throw new PairingProtocolError('client/pair-pending message must be a string of at most 200 bytes');
+    }
     this.#pendingSeen = true;
     this.state = 'pending';
-    this.pendingMessage = typeof payload.message === 'string' ? truncateUtf8(payload.message, PENDING_MESSAGE_MAX_BYTES) : null;
+    this.pendingMessage = message === undefined ? null : plainText(message);
     this.deadline = this.#now() + TIMEOUTS.gestureMs;
     return step([], { kind: 'pending', message: this.pendingMessage });
   }
@@ -721,10 +733,4 @@ class PairingAttempt {
     if (!this.active || this.deadline === null || nowMs < this.deadline) return null;
     return this.#end('timeout', 'server');
   }
-}
-
-function truncateUtf8(text, maxBytes) {
-  const buf = Buffer.from(text, 'utf8');
-  if (buf.length <= maxBytes) return text;
-  return new TextDecoder('utf-8', { fatal: false }).decode(buf.subarray(0, maxBytes)).replace(/�$/, '');
 }

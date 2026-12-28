@@ -3520,6 +3520,7 @@
   "admin.rooms.source.allowFirst": "Allow or pair this device first; then you can allow its input.",
   "admin.rooms.source.explain": "This device can send its input (line-in) to a room. Allowing it to play does not allow its input: that needs its own approval.",
   "admin.rooms.source.declined": "The device declined the last request to stream its input.",
+  "admin.rooms.source.unsupportedFormat": "The device sent its input twice in a format Velvet cannot play, so the line-in stopped.",
   "admin.rooms.source.btnAllow": "Allow as source",
   "admin.rooms.source.btnRevoke": "Stop allowing as source",
   "admin.rooms.source.btnStop": "Stop line-in",

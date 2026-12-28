@@ -68,7 +68,8 @@ export function groupVolumes(volumes, target) {
     if (next.length) delta = lost / next.length;
     active = next;
   }
-  return vols.map((v) => Math.round(v));
+  // spec: nearest integer with halves rounded down, or a group at 33/34 asked for 33 lands on 33/34 again.
+  return vols.map((v) => -Math.round(-v));
 }
 
 function defaultSetPlayback(member, on) {
@@ -215,7 +216,6 @@ export class RoomManager extends EventEmitter {
       if (c.member === member) this.detach(member.clientId);
     });
     this.#sendGroup(c, true);
-    this.#sendAllState(c, room);
     if (member.state) this.#onState(c, member.state, null);
     this.#save();
     return room.id;
@@ -819,6 +819,9 @@ export class RoomManager extends EventEmitter {
   #onState(c, next, prev) {
     const room = this.#rooms.get(c.roomId);
     clearTimeout(c.parkTimer);
+    // spec: server/state waits for the initial client/state (sent once the client's clock is synced), then the
+    // current state of every role goes out at once.
+    if (!prev) this.#sendAllState(c, room);
     if (!next.available) {
       if (!prev) this.#parkLater(c);
       else if (prev.available !== false) this.#park(c, 'unavailable');
@@ -1443,7 +1446,6 @@ export class RoomManager extends EventEmitter {
     for (const k of TEXT_FIELDS) if (typeof meta[k] === 'string' && meta[k]) md[k] = truncateUtf8(meta[k], 255);
     if (Number.isInteger(meta.year)) md.year = meta.year;
     if (Number.isInteger(meta.track) && meta.track >= 1) md.track = meta.track;
-    if (typeof meta.artworkUrl === 'string' && Buffer.byteLength(meta.artworkUrl) <= 2048) md.artwork_url = meta.artworkUrl;
     md.progress = {
       track_progress: Math.max(0, Math.round(entry.positionMs ?? entry.startMs ?? 0)),
       track_duration: meta.durationMs > 0 ? Math.round(meta.durationMs) : 0,
@@ -1474,8 +1476,7 @@ export class RoomManager extends EventEmitter {
 
   #sendCurrentTrackState(c, room) {
     const { entry, playing, at } = this.#nowEntry(room);
-    if (c.member.hasRole('metadata')) {
-      this.#safe(c, () => c.member.serverState({ metadata: this.#metadataState(room, at, entry, playing) }));
+    if (c.member.hasRole('metadata') && this.#safe(c, () => c.member.serverState({ metadata: this.#metadataState(room, at, entry, playing) })) === true) {
       c.sent.metadata = true;
     }
     this.#sendColor(c, room, entry?.item ?? null, at);
@@ -1487,19 +1488,17 @@ export class RoomManager extends EventEmitter {
     if (timestampUs > now && !c.sent.metadata) this.#sendCurrentTrackState(c, room);
     if (c.member.hasRole('metadata')) {
       const md = this.#metadataState(room, timestampUs, { ...entry, positionMs: entry.startMs }, true);
-      this.#safe(c, () => c.member.serverState({ metadata: md }));
-      c.sent.metadata = true;
+      if (this.#safe(c, () => c.member.serverState({ metadata: md })) === true) c.sent.metadata = true;
     }
     this.#sendColor(c, room, entry.item, timestampUs);
     this.#sendArtwork(c, room, entry.item, timestampUs);
   }
 
   #sendAllState(c, room) {
-    if (!c.member || c.member.isOpen === false) return;
+    if (!c.member || c.member.isOpen === false || !c.member.state) return;
     if (c.member.hasRole('controller')) {
       const ctl = this.#controllerState(room);
-      c.sent.controller = JSON.stringify(ctl);
-      this.#safe(c, () => c.member.serverState({ controller: ctl }));
+      if (this.#safe(c, () => c.member.serverState({ controller: ctl })) === true) c.sent.controller = JSON.stringify(ctl);
     }
     this.#sendCurrentTrackState(c, room);
     if (room.scheduled) this.#sendTrackState(c, room, room.scheduled, room.scheduled.timestampUs);
@@ -1511,8 +1510,7 @@ export class RoomManager extends EventEmitter {
     for (const cid of room.members) {
       const c = this.#clients.get(cid);
       if (!c.member || c.member.isOpen === false || !c.member.hasRole('controller') || c.sent.controller === json) continue;
-      c.sent.controller = json;
-      this.#safe(c, () => c.member.serverState({ controller: ctl }));
+      if (this.#safe(c, () => c.member.serverState({ controller: ctl })) === true) c.sent.controller = json;
     }
   }
 
@@ -1533,12 +1531,14 @@ export class RoomManager extends EventEmitter {
       if (!c.member || room.token !== token || c.roomId !== room.id) return;
       this.#safe(c, () => c.member.serverState({ color: { timestamp: Math.round(timestampUs), ...(colors ?? {}) } }));
     };
-    if (!item || !this.#opts.colorFor) return send(null);
-    Promise.resolve(this.#opts.colorFor(item)).then(send, (err) => {
-      this.#log?.debug?.(`[sendspin] colour extraction failed: ${err.message}`);
-      send(null);
-    });
-    return undefined;
+    const pendingColors = item && this.#opts.colorFor
+      ? Promise.resolve(this.#opts.colorFor(item)).catch((err) => {
+        this.#log?.debug?.(`[sendspin] colour extraction failed: ${err.message}`);
+        return null;
+      })
+      : null;
+    // In call order: the scheduled next track's colours must never overtake the current track's (spec).
+    c.colorChain = (c.colorChain ?? Promise.resolve()).then(() => pendingColors).then(send);
   }
 
   #syncArtwork(c, room) {
@@ -1616,12 +1616,15 @@ export class RoomManager extends EventEmitter {
       art.queue.push(t);
       this.#pumpArtwork(c);
     };
-    if (!item || !this.#opts.artworkFor) return enqueue(null);
-    Promise.resolve(this.#opts.artworkFor(item, spec)).then(enqueue, (err) => {
-      this.#log?.debug?.(`[sendspin] artwork failed: ${err.message}`);
-      enqueue(null);
-    });
-    return undefined;
+    const pendingImage = item && this.#opts.artworkFor
+      ? Promise.resolve(this.#opts.artworkFor(item, spec)).catch((err) => {
+        this.#log?.debug?.(`[sendspin] artwork failed: ${err.message}`);
+        return null;
+      })
+      : null;
+    // In call order per channel: a scheduled image queued behind a slower current one must not be dropped by it.
+    art.chains ??= [];
+    art.chains[channel] = (art.chains[channel] ?? Promise.resolve()).then(() => pendingImage).then(enqueue);
   }
 
   #cancelTransfer(c) {

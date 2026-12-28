@@ -42,7 +42,7 @@ const DEFAULTS = {
   port: '8927', server_id: 'velvet-server', server_name: 'Velvet', client_id: 'conformance-client-id',
   clip_seconds: '5', metadata_title: 'Almost Silent', metadata_artist: 'Sendspin Conformance',
   metadata_album_artist: 'Sendspin', metadata_album: 'Protocol Fixtures',
-  metadata_artwork_url: 'https://example.invalid/almost-silent.jpg', metadata_year: '2026', metadata_track: '1',
+  metadata_year: '2026', metadata_track: '1',
   metadata_track_progress: '12000', metadata_track_duration: '180000', metadata_playback_speed: '1000',
   controller_command: 'next', controller_repeat: 'all', controller_shuffle: 'false',
   artwork_format: 'jpeg', artwork_width: '256', artwork_height: '256',
@@ -294,7 +294,7 @@ function scenarioEvidence({ args, scenario, trace, clip, commands, payloadSizes 
     scenarioOut.metadata = {
       expected: {
         title: args.metadata_title, artist: args.metadata_artist, album_artist: args.metadata_album_artist, album: args.metadata_album,
-        artwork_url: args.metadata_artwork_url, year: Number(args.metadata_year), track: Number(args.metadata_track),
+        year: Number(args.metadata_year), track: Number(args.metadata_track),
         progress: {
           track_progress: Number(args.metadata_track_progress), track_duration: Number(args.metadata_track_duration),
           playback_speed: Number(args.metadata_playback_speed),
@@ -389,7 +389,6 @@ async function main() {
       meta: {
         title: args.metadata_title, artist: args.metadata_artist, album_artist: args.metadata_album_artist, album: args.metadata_album,
         year: Number(args.metadata_year), track: Number(args.metadata_track), durationMs: Number(args.metadata_track_duration),
-        artworkUrl: args.metadata_artwork_url,
       },
     };
     rooms = await RoomManager.open(dataDir, {

@@ -1,3 +1,45 @@
+## v0.10.16 (2026-12-28)
+
+Velvet Rooms follows the current Sendspin specification
+
+### Changed
+
+- **Sendspin: up to date with the specification.** Velvet Rooms now follows
+  the Sendspin spec as of 1.0.0-rc2 and the fixes after it (spec revision
+  ab78a8f, was 2cfe197). Speakers built against the current spec and its
+  reference implementation behave as they should:
+  - **Strict on broken messages, relaxed on new ones.** A message with an
+    invalid field closes the connection, as the spec requires; unknown
+    codecs, commands and visualizer types are ignored, so newer devices keep
+    working. Device names and messages lose control characters.
+  - **Encryption keys are renewed every hour** on a long-running
+    connection, without a gap in the music. Messages sent while the keys
+    change wait and go out right after.
+  - **Speakers hear about the room only once they are ready.** Room state,
+    metadata and colours go out after the speaker's first status report, and
+    a role that is switched on later waits for its own report.
+  - **Colours and covers stay in order.** The colour and cover of the next
+    track can no longer arrive before those of the track that is playing.
+  - **Room volume** spreads over speakers exactly as the spec rounds it.
+  - **Large covers** are scaled to the biggest size the speaker supports,
+    keeping their shape.
+  - **A speaker that cannot play any format Velvet sends** is not offered
+    playback.
+  - **A speaker that left for another server stays away**, also when it
+    announces itself on the network again.
+  - Metadata no longer carries `artwork_url`; covers go through the artwork
+    role.
+- **Line-in.** A device that starts in a format Velvet cannot play is asked
+  once to try another; after a second refusal the line-in stops and the
+  admin page says why. Inputs with more than two channels are mixed down in
+  the standard channel order, and a FLAC header that does not match the
+  stream closes the connection.
+- **Lights and visualizers.** Loudness is K-weighted as in broadcast meters,
+  levels are measured against a full-scale square wave, channels are
+  combined by power, the spectrum is unweighted and nothing is smoothed over
+  earlier frames. Hits (`peak`) use the spec's detector. Light rings and
+  LED bridges show the same values as with any other Sendspin server.
+
 ## v0.10.15 (2026-12-25)
 
 Fourteen new VoltViz scenes that know what's playing

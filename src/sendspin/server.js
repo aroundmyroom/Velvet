@@ -9,6 +9,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { loadOrCreateServerKey, isKeyId, PSK_CATEGORY, SENTINEL_PSK } from './keys.js';
 import { TrustStore } from './trust-store.js';
 import { SendspinConnection, MAX_WS_PAYLOAD, cleanText } from './connection.js';
+import { checkSourceFormat } from './source.js';
 import {
   SendspinDiscovery, isValidPath, normalizeAddress, isLoopbackAddress, onLocalSubnet, localSubnets, buildUrl,
 } from './discovery.js';
@@ -31,8 +32,9 @@ export const MAX_PENDING_PER_ADDRESS = 4;
 export const MAX_UNTRUSTED_PER_ADDRESS = 4;
 const INIT_TIMEOUT_MS = 5_000;
 const OTHER_SERVER_GOODBYES = new Set(['another_server', 'concurrent_attempt']);
-// A speaker that left for one of these reasons is not called back by the watchdog.
-const STAY_AWAY_GOODBYES = new Set(['another_server', 'user_request', 'unauthorized', 'unpaired', 'pairing_required']);
+// A speaker that left for one of these reasons (or an unrecognized one) is not called back automatically: not by
+// the watchdog and not when it re-announces itself over mDNS (spec: that is an auto-reconnect too).
+const STAY_AWAY_GOODBYES = new Set(['another_server', 'user_request', 'unauthorized', 'unpaired', 'pairing_required', 'unknown']);
 const STATUS_BY_EVENT = Object.freeze({
   started: 'waiting', code_queued: 'waiting', code_sent: 'waiting', confirmed: 'waiting', persist: 'waiting',
   pending: 'pending', need_code: 'need_code', wrong_code: 'wrong_code', paired: 'paired', aborted: 'aborted',
@@ -242,6 +244,11 @@ export class SendspinServer extends EventEmitter {
     this.#discovery = d;
     d.on('found', this.#guard('mDNS found', (svc, prevUrl) => {
       if (prevUrl) this.disconnectFrom(prevUrl);
+      const left = [...this.#known.values()].find((k) => k.url === svc.url && !this.#clients.has(k.clientId) && STAY_AWAY_GOODBYES.has(k.lastGoodbye));
+      if (left) {
+        this.#log.debug(`[sendspin] not calling ${left.clientId.slice(0, 8)} back: it left with ${left.lastGoodbye}`);
+        return;
+      }
       this.connectTo(svc.url, { source: 'mdns' });
     }));
     d.on('lost', this.#guard('mDNS lost', (svc) => {
@@ -332,7 +339,8 @@ export class SendspinServer extends EventEmitter {
   #attach(ws, { direction, url = null, remoteAddress = null }) {
     const conn = new SendspinConnection({
       ws, identity: this.#identity, name: this.#opts.name, languages: this.#opts.languages, direction, url, remoteAddress,
-      resolvePsk: (id) => this.#store.pskForClient(id), hasPairingRecord: (id) => this.#store.isPaired(id), logger: this.#log, timeouts: this.#opts.timeouts,
+      resolvePsk: (id) => this.#store.pskForClient(id), hasPairingRecord: (id) => this.#store.isPaired(id),
+      acceptSourceFormat: (f) => Boolean(checkSourceFormat(f)), logger: this.#log, timeouts: this.#opts.timeouts,
     });
     this.#pending.add(conn);
     conn.on('hello', (info) => this.#onHello(conn, info));

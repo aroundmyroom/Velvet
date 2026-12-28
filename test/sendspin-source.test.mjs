@@ -531,3 +531,47 @@ test('quick stop then start, before the client opened the first stream: the line
     src.stop();
   }
 });
+
+const sourceStops = (c) => c.inbox.filter((m) => m.type === 'server/command' && m.payload.source?.command === 'stop').map((m) => m.payload.source);
+
+test('a refused source format: stop with unsupported_format, one more start after the stream ends, then a good format plays', { timeout: 20_000 }, async (t) => {
+  const { sources, rooms, roomId, c } = await twoRooms(t);
+  sources.start(roomId, c.clientId);
+  await c.until(() => c.commands().includes('start'));
+  c.streamStart({ ...PCM_SRC, bit_depth: 20 });
+  await c.until(() => sourceStops(c).length === 1);
+  assert.deepEqual(sourceStops(c)[0], { command: 'stop', unsupported_format: true });
+  c.streamEnd();
+  await c.until(() => c.commands().length === 3);
+  assert.deepEqual(c.commands(), ['start', 'stop', 'start']);
+  c.streamStart(PCM_SRC);
+  await until(() => sources.session(c.clientId)?.format);
+  assert.equal(rooms.getRoom(roomId).live?.sourceId, c.clientId);
+  assert.equal(sources.view(c.clientId).lastError, null);
+});
+
+test('a second refused source format ends the line-in without asking again', { timeout: 20_000 }, async (t) => {
+  const { sources, rooms, roomId, c } = await twoRooms(t);
+  sources.start(roomId, c.clientId);
+  await c.until(() => c.commands().includes('start'));
+  for (let round = 1; round <= 2; round++) {
+    c.streamStart({ ...PCM_SRC, sample_rate: 4000 });
+    await c.until(() => sourceStops(c).length === round);
+    c.streamEnd();
+  }
+  await until(() => rooms.getRoom(roomId).live === null);
+  await sleep(100);
+  assert.equal(c.commands().filter((x) => x === 'start').length, 2, 'no third start after the second refusal');
+  assert.equal(sources.view(c.clientId).lastError, 'unsupported_format');
+});
+
+test('a FLAC codec_header that is not exactly a matching 42-byte STREAMINFO closes the connection', { timeout: 20_000 }, async (t) => {
+  const { header } = await flacFrames(FFMPEG, { seconds: 0.1 });
+  for (const codecHeader of [Buffer.concat([header.subarray(0, 42), Buffer.from([0])]), header.subarray(0, 41)]) {
+    const { sources, roomId, c } = await twoRooms(t);
+    sources.start(roomId, c.clientId);
+    await c.until(() => c.commands().includes('start'));
+    c.streamStart({ codec: 'flac', sample_rate: 48000, channels: 2, bit_depth: 16, codec_header: codecHeader.toString('base64') });
+    assert.equal(await c.closed, 1002);
+  }
+});
