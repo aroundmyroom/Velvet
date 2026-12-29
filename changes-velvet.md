@@ -1,3 +1,21 @@
+## v0.10.17 (2026-12-29)
+
+Dependency updates
+
+### Dependencies
+
+- **helmet 8.3.0 → 9.0.0** (security headers). No header changes: 9.0
+  only rejects invalid options more strictly and needs Node 22 or newer.
+  Velvet's settings were already valid.
+- **Passkeys: @simplewebauthn/browser 14.2.0 and @simplewebauthn/server
+  14.2.1.** The browser library the player loads was still the 13.3.0 copy
+  from when passkeys were added; it is now 14.2.0, the same major version as
+  the server side.
+- **ws 8.23.4** (WebSocket server for Velvet Rooms, jukebox and live
+  updates), **file-type 22.4.0** (upload and art type detection),
+  **@anthropic-ai/sdk 1.25.0** and, for development only, **eslint
+  10.17.0**.
+
 ## v0.10.16 (2026-12-28)
 
 Velvet Rooms follows the current Sendspin specification
