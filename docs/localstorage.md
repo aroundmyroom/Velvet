@@ -8,6 +8,12 @@ Most user preferences are also copied to the server (`POST /api/v1/user/settings
 see `_collectPrefs()` in `webapp/app.js`) so they follow the user to another
 browser. localStorage is the local copy.
 
+A synced setting the user has changed always holds an explicit value
+(`'1'`/`'0'` for switches, `''` for "default" in a picker, `'[]'` for an
+emptied list). An absent key means "never set here": it is pushed as `null`,
+which other browsers ignore. Removing a key to switch something off would let
+another browser push the old value back.
+
 > `webapp/app.js` and `webapp/mobile/` are being reworked (i18n). Key names
 > below match the code on 2026-11-15; re-check with
 > `grep -o "localStorage\.[a-zA-Z]*Item([^)]*" webapp/app.js | sort -u` if in doubt.
@@ -71,29 +77,29 @@ Written by `_uKey(k)` → resolved to `ms2_<k>_<username>`.
 | Suffix (`k`) | Type | Default | Description |
 |---|---|---|---|
 | `vol` | `0`–`100` | `80` | Volume slider position |
-| `mute` | `'1'` / absent | absent | Muted |
-| `balance` | `-1.0`–`1.0` | `0` | Stereo balance (panner node) |
+| `mute` | `'1'` / absent | absent | Muted (per browser: a pulled `'1'` is only applied when this browser is muted too) |
+| `balance` | `-1.0`–`1.0` | absent (`0`) | Stereo balance (panner node); centring stores `0` |
 | `crossfade` | integer seconds | `0` | Crossfade overlap duration; `0` = off |
 | `crossfade_restore` | integer seconds | absent | Crossfade value to restore after casting (crossfade is forced off while casting) |
-| `gapless` | `'1'` / absent | absent | Gapless playback enabled |
-| `rg` | `'1'` / absent | absent | ReplayGain enabled |
+| `gapless` | `'1'` / `'0'` | absent (off) | Gapless playback enabled |
+| `rg` | `'1'` / `'0'` | absent (off) | ReplayGain enabled |
 | `rg_mode` | string | — | ReplayGain mode |
 | `rg_preamp` | number (dB) | — | ReplayGain pre-amp |
 | `rg_clip` | `'1'` / `'0'` | — | ReplayGain clipping prevention |
 | `shuffle` | `'1'` / `'0'` | — | Shuffle on/off |
 | `repeat` | `'off'` \| `'all'` \| `'one'` | `'off'` | Repeat mode |
 | `sleep_ends` | ms timestamp or `'-1'` | absent | Sleep timer end time; `'-1'` = end of current song |
-| `auto_resume` | `'1'` / absent | absent | Resume playback on page load |
+| `auto_resume` | `'1'` / `'0'` | absent (off) | Resume playback on page load |
 | `output_device` | device id | absent | Chosen audio output device |
 
 ### Transcoding
 
 | Suffix (`k`) | Type | Description |
 |---|---|---|
-| `trans` | `'1'` / absent | Transcoding enabled |
-| `trans_codec` | string | Selected codec (e.g. `'opus'`) |
-| `trans_bitrate` | string | Selected bitrate (e.g. `'128k'`) |
-| `trans_algo` | string | Selected algorithm |
+| `trans` | `'1'` / `'0'` | Transcoding enabled (absent = off) |
+| `trans_codec` | string | Selected codec (e.g. `'opus'`); `''` = server default |
+| `trans_bitrate` | string | Selected bitrate (e.g. `'128k'`); `''` = server default |
+| `trans_algo` | string | Selected algorithm; `''` = server default |
 
 ### Casting / rooms / downloads
 
@@ -113,19 +119,21 @@ Written by `_djKey(k)` → `ms2_dj_<k>_<username>`:
 |---|---|---|
 | `vpaths` | JSON array | Selected source libraries |
 | `min_rating` | integer `0`–`10` | Minimum star-rating filter (`0` = any) |
-| `ignore` | JSON array | Recent-play ignore list — cleared when sources change, and when you start an album or song yourself (a new queue) |
+| `ignore` | JSON array | Recent-play ignore list — emptied (`'[]'`) when sources change, and when you start an album or song yourself (a new queue) |
 | `artist_history` | JSON array | Recently played artists (artist cool-down) — cleared together with `ignore` on a new queue |
 | `genre_hist` | JSON array | Recent genres used for variety — cleared together with `ignore` on a new queue |
 | `year_history`, `bpm_history` | JSON array | Recent years / BPMs: the year anchor for era scoring and the BPM flow (restored with the queue) |
 | `harmonic`, `camelot_anchor` | flag / Camelot key | Harmonic mixing on/off and the current key anchor |
 | `bpm_base`, `bpm_cont`, `bpm_tol` | number / flag | BPM-flow settings |
 
-Built inline with the same `ms2_dj_<name>_<username>` pattern: `filter_on`,
+Built inline with the same `ms2_dj_<name>_<username>` pattern: `filter_on`
+(`'1'`/`'0'`),
 `filter_words`, `genre_on`, `genre_list`, `genre_mode`, `duration_on`,
 `duration_unknown`, `min_duration`, `max_duration`.
 
-Written by `_uKey`: `autodj` (`'1'` = Auto-DJ was on when the page closed),
-`dj_similar` (similar-artists mode), `dj_dice` (dice animation), `aidj` (AI DJ toggle).
+Written by `_uKey`: `autodj` (`'1'` = Auto-DJ was on when the page closed, `'0'` = off),
+`dj_similar` (similar-artists mode, `'1'`/`'0'`), `dj_learn_skips` (learn from skips,
+`'1'`/`'0'`, absent = on), `dj_dice` (dice animation, `'1'`/`'0'`), `aidj` (AI DJ toggle).
 
 ### Queue and audiobooks
 
@@ -148,14 +156,14 @@ Written by `_uKey`: `autodj` (`'1'` = Auto-DJ was on when the page closed),
 | `vu_mode` | `'spec'` \| `'needle'` \| `'ppm'` \| `'art'` | `'spec'` | VU meter display mode |
 | `ppm_bright` | float `0.0`–`1.0` | `0.38` | PPM canvas brightness |
 | `ref` | float (dBFS) | `-13` | VU reference level |
-| `dyn_color` | `'0'` / absent | absent (on) | `'0'` turns off the UI tint sampled from the album art |
-| `bar_top` | `'1'` / absent | absent | Player bar at the top |
-| `show_genres`, `show_decades` | `'0'` / absent | absent (shown) | Hide the Genres / Decades views |
+| `dyn_color` | `'1'` / `'0'` | absent (on) | `'0'` turns off the UI tint sampled from the album art |
+| `bar_top` | `'1'` / `'0'` | absent (bottom) | Player bar at the top |
+| `show_genres`, `show_decades` | `'1'` / `'0'` | absent (shown) | `'0'` hides the Genres / Decades views |
 | `queue_aa_artist` | `'1'` / absent | absent | Show album artist in the queue |
 | `record` | `'auto'` \| `'vinyl'` \| `'cd'` \| `'tape'` \| `'off'` / absent | absent (Auto) | What slides out from behind the Playing Now cover (User Settings → Playing Now → Record). See [playing-now.md](playing-now.md) |
 
 Inline keys with the `ms2_<name>_<username>` pattern: `time_flipped`
-(elapsed/remaining toggle), `pinned_view`, `album_click_mode`, `alb_sort`,
+(elapsed/remaining toggle, `'1'`/`'0'`), `pinned_view` (`''` = unpinned, Home), `album_click_mode`, `alb_sort`,
 `alb_density`, `recent_density`, `history_density`, `art2_order`, and
 `settings_pushed` / `settings_pulled` (timestamps of the last server sync).
 
