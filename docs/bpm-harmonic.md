@@ -132,9 +132,19 @@ The BPM history and Camelot anchor are kept per user in `localStorage`, so they 
 
 ---
 
-## Velvet Rooms and Music Assistant
+## Settings follow your account
 
-A Velvet Room's Auto-DJ and the Subsonic `getSimilarSongs` radio (used by Music Assistant) run on the server in `src/autodj/` and use the same settings (BPM Continuity, Base BPM, tolerance) and the same kind of scoring.
+BPM Continuity, BPM Tolerance, Base BPM and Harmonic Mixing are saved with your account (`POST /api/v1/user/settings`, prefs `dj_bpm_cont`, `dj_bpm_tol`, `dj_bpm_base`, `dj_harmonic`), like the rest of the Auto-DJ settings, so every browser you log in to uses the same values. A change in one browser reaches the others the next time they load the settings (on login, when the tab becomes visible again, and every 2 minutes while paused); the new values apply at once, without a reload. A switch turned off is saved as `'0'` and a cleared Base BPM as `'0'` (automatic), so turning something off carries over to the other browsers too.
+
+## Velvet Rooms, the TV app, Server Remote and Music Assistant
+
+These run Auto-DJ on the server (`src/autodj/`) with the same kind of scoring:
+
+- **Velvet Rooms** take the settings from the web player that runs the room.
+- **The TV app and Server Remote** (`POST /api/v1/autodj/next`) use the BPM settings saved with your account: BPM Continuity, Base BPM and tolerance.
+- **The Subsonic `getSimilarSongs` radio** (Music Assistant) uses your Base BPM and tolerance too. BPM Continuity stays on there unless you switched it off.
+
+Harmonic Mixing needs nothing on the server: the key score is always part of the scoring, in the browser as on the server. The switch only locks the Camelot anchor that the browser's status chip shows.
 
 ---
 

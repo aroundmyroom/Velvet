@@ -144,7 +144,9 @@ parent folder directly instead of pressing **Back** repeatedly.
 list of tracks it played recently (up to 200), and queues the answer. The
 server uses the same Auto-DJ engine as Velvet Rooms and Subsonic radio
 ([autodj-scoring.md](autodj-scoring.md)). The TV has no Auto-DJ settings
-screen. If a request fails, the TV retries after 5 seconds.
+screen: the server uses the Auto-DJ settings you saved in the web player
+(similar artists, BPM, genre, keyword and length filters, minimum rating). If
+a request fails, the TV retries after 5 seconds.
 
 ### Media keys
 

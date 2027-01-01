@@ -171,3 +171,33 @@ export function autoGroupGenres(allGenres) {
   if (other.length > 0) result.push({ name: 'Other', genres: other });
   return result;
 }
+
+// The genre groups as the player's genre pickers show them (GET /api/v1/db/genre-groups): the admin's saved
+// groups or the automatic buckets, resolved to the merged genres present in `rows`, rest under "Other".
+export function genreGroupsFrom(rows, savedGroups) {
+  const { genres: merged, rawMap } = mergeGenreRows(rows);
+  const cntMap = new Map(merged.map(g => [g.genre, g.cnt]));
+  const groupDefs = savedGroups?.length ? savedGroups : autoGroupGenres(merged.map(g => g.genre));
+  // Saved groups may still hold raw DB strings from before genres were merged
+  const rawToDisplay = new Map();
+  for (const [display, rawSet] of rawMap) for (const raw of rawSet) rawToDisplay.set(raw, display);
+  const resolveGenre = g => {
+    if (cntMap.has(g)) return g;
+    const d = rawToDisplay.get(g);
+    return (d && cntMap.has(d)) ? d : null;
+  };
+  const groups = groupDefs.map(grp => ({
+    name: grp.name,
+    genres: [...new Set(grp.genres.map(resolveGenre).filter(Boolean))]
+      .map(g => ({ genre: g, cnt: cntMap.get(g) }))
+      .filter(g => g.cnt > 0),
+  })).filter(grp => grp.genres.length > 0);
+  const assignedGenres = new Set(groups.flatMap(grp => grp.genres.map(g => g.genre)));
+  const otherGenres = merged.filter(g => !assignedGenres.has(g.genre));
+  if (otherGenres.length > 0) {
+    const existingOther = groups.find(g => g.name.toLowerCase() === 'other');
+    if (existingOther) existingOther.genres.push(...otherGenres);
+    else groups.push({ name: 'Other', genres: otherGenres });
+  }
+  return { groups, genres: merged };
+}
