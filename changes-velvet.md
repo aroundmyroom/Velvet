@@ -1,3 +1,49 @@
+## v0.10.18 (2027-01-01)
+
+Choose what Auto-DJ learns from skips, the same Auto-DJ in every browser
+
+### Added
+
+- **Choose what "Learn from skips" learns from.** Under the switch, *A skip
+  counts against:* Song, Artist and Genre can each be switched off. A kind
+  that is off adds no penalty; with Song off no song is left out either. All
+  three are on by default, so nothing changes until you switch one off. The
+  list of what Auto-DJ learned shows only the kinds that are on; skips are
+  still recorded, so switching a kind back on brings back what it learned.
+  The choice follows your account and applies in the web player, Velvet
+  Rooms, the TV app, Server Remote and Subsonic radio.
+
+### Changed
+
+- **The rest of the Auto-DJ settings follow your account.** BPM continuity
+  (with its tolerance and base BPM), harmonic mixing, the genre filter (on/off,
+  mode and list) and the track-length filter (on/off, minimum, maximum,
+  unknown lengths) now sync between browsers and computers, like similar
+  artists, minimum rating, libraries and the keyword filter already did. A
+  change from another browser takes effect without a reload. The track-length
+  settings were not saved to the account at all before.
+- **Server-side Auto-DJ uses those settings too.** The TV app and Server
+  Remote (`/api/v1/autodj/next`) now follow BPM continuity, base BPM and
+  tolerance, the genre filter (genre groups included) and the length window;
+  Subsonic radio (`getSimilarSongs`) follows the genre filter, length window,
+  base BPM and tolerance.
+- `POST /api/v1/db/random-songs` in batch mode takes `learnSkipKinds`; a
+  request without `learnSkips` / `learnSkipKinds` now follows the user's
+  synced settings instead of always learning from skips.
+
+### Fixed
+
+- **A setting you switched off could switch itself back on.** Turning a
+  setting off removed it from the browser, so the other browsers never heard
+  about it, and the next full sync from one of them turned it on again (for
+  example similar artists and the keyword filter). Turning Learn from skips
+  back on did not reach other browsers. Every synced switch now stores an
+  explicit on or off, among them similar artists, learn from skips, the
+  keyword filter, dice roll, gapless, ReplayGain, transcoding, auto-resume,
+  the bar position, dynamic colours, the home genre/decade rows, the
+  downloader format and the pinned view. A switch you turned off before this
+  release syncs correctly once you flip it again.
+
 ## v0.10.17 (2026-12-29)
 
 Dependency updates
