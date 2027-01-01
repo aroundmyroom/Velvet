@@ -223,7 +223,8 @@ hands the scorers a profile in which the kinds that are off are empty.
 - **Where.** The browser's batch (`random-songs` with `returnAll` adds `metadata['skip-penalty']`), Velvet Rooms
   (the room follows its player's switches), the TV app / Server Remote (`/api/v1/autodj/next`) and the Subsonic
   radio. The profile is cached per user for 10 minutes and rebuilt at every skip.
-  The TV app, Server Remote and the Subsonic radio (so also Subsonic apps like Sharesonic) follow the synced prefs.
+  The TV app, Server Remote and the Subsonic radio follow the synced prefs. Apps with their own Auto-DJ, such as
+  Sharesonic, keep their own settings unless they read these prefs from `GET /api/v1/user/settings`.
 - **What you see.** Under the switch: the artists, genres and songs it learned (only the kinds that are on), each
   with a forget button (`POST /api/v1/autodj/learned/forget`), and **Forget everything learned** (`…/learned/reset`). Forgetting stores a
   timestamp in `autodj_forget`; skips from before it are ignored, newer skips count again.
@@ -257,7 +258,7 @@ too:
 | Setting | Prefs |
 |---------|-------|
 | Similar artists | `dj_similar` |
-| Learn from skips | `dj_learn_skips` |
+| Learn from skips, and what a skip counts against | `dj_learn_skips`, `dj_learn_skip_songs`, `dj_learn_skip_artists`, `dj_learn_skip_genres` |
 | Minimum rating | `dj_min_rating` |
 | Libraries | `dj_vpaths` |
 | Keyword filter | `dj_filter_on`, `dj_filter_words` |
