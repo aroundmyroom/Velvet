@@ -20,7 +20,7 @@ function browser() {
   const ctx = loadFns(['_uKey', '_collectPrefs', '_applyServerSettings'], {
     S, localStorage, JSON,
     _syncCrossfadeButton: noop, _syncGaplessButton: noop, _syncGaplessWaveformNote: noop, _applyNavVisibility: noop,
-    _queueKey: () => '',
+    _queueKey: () => '', _applyDjMixPrefs: noop,
   });
   return { ctx, S, localStorage };
 }
