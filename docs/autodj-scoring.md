@@ -229,6 +229,45 @@ fits). The server picks with the same engine as Velvet
 Rooms and the Subsonic radio below. The TV sends the last queued song as the
 seed; the Server Remote sends it only in Similar mode.
 
+The pick uses the Auto-DJ settings saved with the user's account (see
+[Settings that follow the account](#settings-that-follow-the-account)):
+similar artists, BPM continuity, Base BPM and tolerance, the genre filter, the
+keyword filter, learn from skips, the minimum rating and the track-length
+window. A `scope.minRating` or a `scope.minDuration` / `scope.maxDuration` in
+the request takes the place of the saved value. Without a seed the pick is
+random within the scope, so only the hard filters apply (folders, rating,
+length window, keywords).
+
+## Settings that follow the account
+
+The web player saves its Auto-DJ settings with the user's account
+(`POST /api/v1/user/settings`, see [API/user-settings.md](API/user-settings.md)),
+so every browser uses the same ones, and the server-side Auto-DJ reads them
+too:
+
+| Setting | Prefs |
+|---------|-------|
+| Similar artists | `dj_similar` |
+| Learn from skips | `dj_learn_skips` |
+| Minimum rating | `dj_min_rating` |
+| Libraries | `dj_vpaths` |
+| Keyword filter | `dj_filter_on`, `dj_filter_words` |
+| BPM continuity, tolerance, Base BPM | `dj_bpm_cont`, `dj_bpm_tol`, `dj_bpm_base` |
+| Harmonic mixing | `dj_harmonic` |
+| Genre filter | `dj_genre_on`, `dj_genre_mode`, `dj_genre_list` |
+| Track-length window | `dj_duration_on`, `dj_min_duration`, `dj_max_duration`, `dj_duration_unknown` |
+
+Values are the raw localStorage strings. Switches are stored as `'1'` / `'0'`,
+never by removing the key: a key that is missing is sent as `null`, which the
+other browsers ignore. A cleared Base BPM is `'0'` (automatic). A browser applies
+the values it pulls right away, without a reload.
+
+On the server (`src/autodj/prefs.js`), a genre list entry `GROUP:<name>` is
+expanded to that group's genres, as `GET /api/v1/db/genre-groups` builds them
+(cached for 10 minutes). Harmonic mixing needs nothing there: the key score is
+always part of the scoring, and the switch only sets the Camelot anchor that the
+browser's status chip shows.
+
 ## Velvet Rooms
 
 A room tops up its own queue on the server: `nextForRoom()` in
@@ -262,8 +301,10 @@ What the radio adds, because it answers with a whole list at once:
   "[unknown]" in Music Assistant);
 - when the current similar artists are used up, or every artist of a small
   library is in the cooldown list, the pool widens instead of ending early;
-- the user's synced Auto-DJ minimum rating and keyword filter apply;
-  audiobook and recording folders never do;
+- the user's synced Auto-DJ minimum rating, keyword filter, genre filter,
+  track-length window, Base BPM and BPM tolerance apply; BPM continuity stays
+  on unless the user switched it off (`dj_bpm_cont` = `'0'`); similar artists
+  are always used; audiobook and recording folders never are;
 - the similar-artist lookup time is capped (3 s for the seed, 0.6 s for the rest
   of the chain); an artist not looked up in time counts as a miss and the
   last list is kept, exactly as above. Lists are cached (30 days in the database and 6 h in

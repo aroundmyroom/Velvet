@@ -43,6 +43,17 @@ Returns the stored preferences and queue for the authenticated user.
     "dj_vpaths": "[\"Music\"]",
     "dj_filter_on": "1",
     "dj_filter_words": "[\"live\",\"remix\"]",
+    "dj_bpm_cont": "1",
+    "dj_bpm_tol": "8",
+    "dj_bpm_base": "0",
+    "dj_harmonic": "0",
+    "dj_genre_on": "1",
+    "dj_genre_mode": "whitelist",
+    "dj_genre_list": "[\"House\",\"GROUP:Soul & Funk\"]",
+    "dj_duration_on": "1",
+    "dj_min_duration": "120",
+    "dj_max_duration": "600",
+    "dj_duration_unknown": "0",
     "dj_ignore": "[]",
     "dj_artist_history": "[\"Radiohead\",\"Björk\"]"
   },
@@ -58,7 +69,7 @@ Returns the stored preferences and queue for the authenticated user.
 }
 ```
 
-The server does not interpret `prefs` or `queue`: it stores whatever the client sends. The example above shows the kind of keys the web player stores (raw strings, as in localStorage); it is not a complete or fixed list. Missing keys mean the user has not set that preference yet — apply defaults.
+The server stores whatever the client sends; it does not check `prefs` or `queue`. The server-side Auto-DJ reads the `dj_*` keys (see [autodj-scoring.md](../autodj-scoring.md#settings-that-follow-the-account)); switches there are `'1'` / `'0'`. The example above shows the kind of keys the web player stores (raw strings, as in localStorage); it is not a complete or fixed list. Missing keys mean the user has not set that preference yet — apply defaults.
 
 `queue.savedAt` is a Unix millisecond timestamp set by the client. A user with no stored settings gets `{ "prefs": {}, "queue": null }`.
 

@@ -9,6 +9,8 @@ import { buildRadio, songFromRow, keywordBlocked } from './radio.js';
 import { batchCandidatePool } from './pool.js';
 import { ARTIST_COOLDOWN } from './scoring.js';
 import { rootVpathOf } from '../util/vpath.js';
+import { genreGroupsFrom } from '../util/genre-merge.js';
+import { bpmSettings, genreFilter, durationScope } from './prefs.js';
 import { skipProfileFor, applySkipLearning, skipPenalty, learningEnabled } from './skip-learning.js';
 
 // The library-wide pool (no similar-artist list) is drawn from one random
@@ -32,6 +34,19 @@ function skipsFor(username, prefs, own) {
 
 function learnedSong(song, skips) {
   return skips ? { ...song, skipPenalty: skipPenalty(song, skips) } : song;
+}
+
+const _genreGroupCaches = new Map();
+
+// The player's genre picker offers whole groups ("GROUP:<name>") and expands them
+// from GET /api/v1/db/genre-groups; the same grouping is used here.
+function genreGroupsFor(vpaths) {
+  const key = JSON.stringify(vpaths);
+  const c = _genreGroupCaches.get(key);
+  if (c && Date.now() - c.at < ROW_CACHE_TTL_MS) return c.groups;
+  const { groups } = genreGroupsFrom(db.getGenres(vpaths), db.getGenreGroups());
+  _genreGroupCaches.set(key, { at: Date.now(), groups });
+  return groups;
 }
 
 function userPrefs(username) {
@@ -165,7 +180,7 @@ export async function radioForUser({ seedRow, count, username, vpaths }) {
   const families = genreFamilyResolver();
   const prefs = userPrefs(username);
   const minRating = Number.parseInt(prefs.dj_min_rating || '0', 10) || undefined;
-  const scope = { ...nonMusicScope(vpaths), minRating };
+  const scope = { ...nonMusicScope(vpaths), minRating, ...durationScope(prefs) };
   const skips = skipsFor(username, prefs);
   const toSong = row => learnedSong(songFromRow(row, families), skips);
   const seed = toSong(seedRow);
@@ -176,7 +191,13 @@ export async function radioForUser({ seedRow, count, username, vpaths }) {
     fetchRows: opts => applySkipLearning(rowSource(opts), skips),
     similarFor: createSimilarSource(vpaths),
     scope,
-    settings: { filterWords: filterWords(prefs) },
+    // The radio keeps BPM continuity on unless the user switched it off.
+    settings: {
+      ...bpmSettings(prefs),
+      bpmContinuity: prefs.dj_bpm_cont !== '0',
+      genreFilter: genreFilter(prefs, () => genreGroupsFor(vpaths)),
+      filterWords: filterWords(prefs),
+    },
     toSong,
   });
   warmSimilar(songs, vpaths);
@@ -273,7 +294,8 @@ function randomPick({ historyRows, username, vpaths, settings }) {
 /**
  * The next Auto-DJ song for a client that keeps no DJ state of its own (TV app,
  * Server Remote): the room engine with the user's synced Auto-DJ prefs
- * (similar artists, keyword filter, minimum rating unless scope sets one).
+ * (similar artists, BPM, genre and keyword filters; minimum rating and length
+ * window unless scope sets them).
  * historyRows: recently played rows, oldest first; they seed the artist
  * cooldown and are never repeated. Without a seed the pick is random within
  * the scope. Returns a full files row or null.
@@ -281,7 +303,14 @@ function randomPick({ historyRows, username, vpaths, settings }) {
 export async function nextForUser({ seedRow = null, historyRows = [], username, vpaths, scope = {} }) {
   const prefs = userPrefs(username);
   const minRating = scope.minRating ?? (Number.parseInt(prefs.dj_min_rating || '0', 10) || undefined);
-  const settings = { similar: prefs.dj_similar === '1', filterWords: filterWords(prefs), scope: { ...scope, minRating } };
+  const duration = scope.minDuration == null && scope.maxDuration == null ? durationScope(prefs) : {};
+  const settings = {
+    similar: prefs.dj_similar === '1',
+    ...bpmSettings(prefs),
+    genreFilter: genreFilter(prefs, () => genreGroupsFor(vpaths)),
+    filterWords: filterWords(prefs),
+    scope: { ...scope, minRating, ...duration },
+  };
   if (!seedRow) {
     const row = randomPick({ historyRows, username, vpaths, settings });
     return row ? db.getSongsByRowids([row.id], username).get(row.id) ?? null : null;

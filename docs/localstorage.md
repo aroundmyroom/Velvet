@@ -131,6 +131,12 @@ Built inline with the same `ms2_dj_<name>_<username>` pattern: `filter_on`
 `filter_words`, `genre_on`, `genre_list`, `genre_mode`, `duration_on`,
 `duration_unknown`, `min_duration`, `max_duration`.
 
+`bpm_cont`, `bpm_tol`, `bpm_base`, `harmonic`, the `genre_*` and the duration keys
+are synced to the account as `dj_<k>` (see
+[autodj-scoring.md](autodj-scoring.md#settings-that-follow-the-account)). Their
+switches are written as `'1'` / `'0'`, and a cleared `bpm_base` as `'0'`. The key is
+never removed, so turning something off reaches the other browsers.
+
 Written by `_uKey`: `autodj` (`'1'` = Auto-DJ was on when the page closed, `'0'` = off),
 `dj_similar` (similar-artists mode, `'1'`/`'0'`), `dj_learn_skips` (learn from skips,
 `'1'`/`'0'`, absent = on), `dj_dice` (dice animation, `'1'`/`'0'`), `aidj` (AI DJ toggle).

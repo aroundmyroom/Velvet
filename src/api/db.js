@@ -11,7 +11,7 @@ import * as db from '../db/manager.js';
 import * as config from '../state/config.js';
 import { joiValidate } from '../util/validation.js';
 import WebError from '../util/web-error.js';
-import { mergeGenreRows, autoGroupGenres } from '../util/genre-merge.js';
+import { mergeGenreRows, genreGroupsFrom } from '../util/genre-merge.js';
 import { genreFamilyResolver } from '../util/genre-family-cache.js';
 import { indexFileOnDemand } from '../util/on-demand-index.js';
 import { ffprobeBin } from '../util/ffmpeg-bootstrap.js';
@@ -1184,33 +1184,7 @@ export function setup(velvet) {
     try {
       const _ci = computeChildInclusions(req.user);
       const _ciOpts = _ci.length ? { includeFilepathPrefixes: _ci } : {};
-      const savedGroups = db.getGenreGroups();
-      const { genres: merged, rawMap } = mergeGenreRows(db.getGenres(userDbVpaths(req.user), undefined, _ciOpts));
-      const cntMap = new Map(merged.map(g => [g.genre, g.cnt]));
-      const groupDefs = savedGroups?.length ? savedGroups : autoGroupGenres(merged.map(g => g.genre));
-      // Build reverse map: raw DB string → merged display name (handles legacy raw strings in DB)
-      const rawToDisplay = new Map();
-      for (const [display, rawSet] of rawMap) for (const raw of rawSet) rawToDisplay.set(raw, display);
-      const resolveGenre = g => {
-        if (cntMap.has(g)) return g;
-        const d = rawToDisplay.get(g);
-        return (d && cntMap.has(d)) ? d : null;
-      };
-      const assignedGenres = new Set();
-      const groups = groupDefs.map(grp => ({
-        name: grp.name,
-        genres: [...new Set(grp.genres.map(resolveGenre).filter(Boolean))]
-          .map(g => ({ genre: g, cnt: cntMap.get(g) }))
-          .filter(g => g.cnt > 0),
-      })).filter(grp => grp.genres.length > 0);
-      for (const grp of groups) for (const g of grp.genres) assignedGenres.add(g.genre);
-      const otherGenres = merged.filter(g => !assignedGenres.has(g.genre));
-      if (otherGenres.length > 0) {
-        const existingOther = groups.find(g => g.name.toLowerCase() === 'other');
-        if (existingOther) { existingOther.genres.push(...otherGenres); }
-        else { groups.push({ name: 'Other', genres: otherGenres }); }
-      }
-      res.json({ groups, genres: merged });
+      res.json(genreGroupsFrom(db.getGenres(userDbVpaths(req.user), undefined, _ciOpts), db.getGenreGroups()));
     } catch(e) { res.status(500).json({ error: e.message }); }
   });
 

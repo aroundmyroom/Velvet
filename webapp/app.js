@@ -2733,6 +2733,38 @@ async function _djFetchBatch(escapeOpts = {}) {
   });
 }
 
+// BPM, harmonic, genre and length settings pulled from the account: apply only what changed, then
+// re-read them the way the boot-time S defaults do so the next pick uses them without a reload.
+const DJ_MIX_PREFS = ['bpm_cont', 'bpm_tol', 'bpm_base', 'harmonic', 'genre_on', 'genre_mode', 'genre_list', 'duration_on', 'min_duration', 'max_duration', 'duration_unknown'];
+function _applyDjMixPrefs(prefs) {
+  let changed = false;
+  for (const k of DJ_MIX_PREFS) {
+    const v = prefs['dj_' + k];
+    if (v == null || String(v) === localStorage.getItem(_djKey(k))) continue;
+    localStorage.setItem(_djKey(k), String(v));
+    changed = true;
+  }
+  if (!changed) return;
+  const on  = k => localStorage.getItem(_djKey(k)) === '1';
+  const num = (k, d) => Number.parseInt(localStorage.getItem(_djKey(k)) || d, 10);
+  S.djBpmContinuity  = on('bpm_cont');
+  S.djBpmTolerance   = num('bpm_tol', '8');
+  const base = num('bpm_base', '0');
+  S.djBpmBase        = base >= 20 && base <= 300 ? base : null;
+  S.djHarmonicMixing = on('harmonic');
+  S.djGenreEnabled   = on('genre_on');
+  S.djGenreMode      = localStorage.getItem(_djKey('genre_mode')) || 'whitelist';
+  try { S.djGenres = JSON.parse(localStorage.getItem(_djKey('genre_list')) || 'null') || []; } catch (_) {}
+  S.djDurationEnabled      = on('duration_on');
+  S.djMinDuration          = num('min_duration', '0') || 0;
+  S.djMaxDuration          = num('max_duration', '0') || 0;
+  S.djAllowUnknownDuration = on('duration_unknown');
+  if (!S.djBpmContinuity || S.djBpmBase != null) _bpmHistoryClear();
+  if (!S.djHarmonicMixing) { _camelotAnchor = null; _camelotAnchorNeighbours = null; }
+  _syncQueueLabel();
+  if (S.view === 'autodj') viewAutoDJ();
+}
+
 // What a Velvet Room's Auto-DJ needs to pick exactly like this player: the
 // settings that steer _djPickSong/_djScoreSong, and the DJ state to carry on.
 async function _djRoomSettings() {
@@ -13875,9 +13907,7 @@ ${_webAnimSupported ? `
   }
   document.getElementById('dj-genre-toggle').addEventListener('change', e => {
     S.djGenreEnabled = e.target.checked;
-    S.djGenreEnabled
-      ? localStorage.setItem('ms2_dj_genre_on_' + (S.username || ''), '1')
-      : localStorage.removeItem('ms2_dj_genre_on_' + (S.username || ''));
+    localStorage.setItem(_djKey('genre_on'), S.djGenreEnabled ? '1' : '0');
     const ctrl = document.getElementById('dj-genre-ctrl');
     if (ctrl) ctrl.style.display = S.djGenreEnabled ? '' : 'none';
     _syncPrefs();
@@ -13976,11 +14006,10 @@ ${_webAnimSupported ? `
   // ── Track-length window handlers ───────────────────────────
   document.getElementById('dj-duration-toggle').addEventListener('change', e => {
     S.djDurationEnabled = e.target.checked;
-    S.djDurationEnabled
-      ? localStorage.setItem('ms2_dj_duration_on_' + (S.username || ''), '1')
-      : localStorage.removeItem('ms2_dj_duration_on_' + (S.username || ''));
+    localStorage.setItem(_djKey('duration_on'), S.djDurationEnabled ? '1' : '0');
     const ctrl = document.getElementById('dj-duration-ctrl');
     if (ctrl) ctrl.style.display = S.djDurationEnabled ? '' : 'none';
+    _syncPrefs();
     toast(t(S.djDurationEnabled ? 'player.toast.durationFilterOn' : 'player.toast.durationFilterOff'));
   });
   // `edited` names the side the user just changed; a backwards window (min >
@@ -14000,22 +14029,20 @@ ${_webAnimSupported ? `
     localStorage.setItem('ms2_dj_max_duration_' + (S.username || ''), String(max));
     minEl.value = _djSecToMin(min);
     maxEl.value = _djSecToMin(max);
+    _syncPrefs();
   }
   document.getElementById('dj-duration-min').onchange = () => _commitDjDuration('min');
   document.getElementById('dj-duration-max').onchange = () => _commitDjDuration('max');
   document.getElementById('dj-duration-unknown').addEventListener('change', e => {
     S.djAllowUnknownDuration = e.target.checked;
-    S.djAllowUnknownDuration
-      ? localStorage.setItem('ms2_dj_duration_unknown_' + (S.username || ''), '1')
-      : localStorage.removeItem('ms2_dj_duration_unknown_' + (S.username || ''));
+    localStorage.setItem(_djKey('duration_unknown'), S.djAllowUnknownDuration ? '1' : '0');
+    _syncPrefs();
   });
 
   // ── BPM Continuity handlers ────────────────────────────────
   document.getElementById('dj-bpm-cont').addEventListener('change', e => {
     S.djBpmContinuity = e.target.checked;
-    S.djBpmContinuity
-      ? localStorage.setItem(_djKey('bpm_cont'), '1')
-      : localStorage.removeItem(_djKey('bpm_cont'));
+    localStorage.setItem(_djKey('bpm_cont'), S.djBpmContinuity ? '1' : '0');
     if (!S.djBpmContinuity) _bpmHistoryClear(); // reset on next DJ call
     const tolRow = document.getElementById('dj-bpm-tol-row');
     if (tolRow) tolRow.style.display = S.djBpmContinuity ? '' : 'none';
@@ -14050,7 +14077,7 @@ ${_webAnimSupported ? `
         _bpmHistoryClear(); // pin the base — rolling average no longer needed
       } else {
         S.djBpmBase = null;
-        localStorage.removeItem(_djKey('bpm_base'));
+        localStorage.setItem(_djKey('bpm_base'), '0');
       }
       if (bpmBaseRange) {
         bpmBaseRange.textContent = S.djBpmBase != null
@@ -14063,9 +14090,7 @@ ${_webAnimSupported ? `
   }
   document.getElementById('dj-harmonic').addEventListener('change', e => {
     S.djHarmonicMixing = e.target.checked;
-    S.djHarmonicMixing
-      ? localStorage.setItem(_djKey('harmonic'), '1')
-      : localStorage.removeItem(_djKey('harmonic'));
+    localStorage.setItem(_djKey('harmonic'), S.djHarmonicMixing ? '1' : '0');
     if (!S.djHarmonicMixing) { _camelotAnchor = null; _camelotAnchorNeighbours = null; } // re-lock on next DJ call
     _syncPrefs();
     _syncQueueLabel();
@@ -23210,6 +23235,17 @@ function _collectPrefs() {
     dj_vpaths:         localStorage.getItem('ms2_dj_vpaths_'      + u),
     dj_filter_on:      localStorage.getItem('ms2_dj_filter_on_'   + u),
     dj_filter_words:   localStorage.getItem('ms2_dj_filter_words_'+ u),
+    dj_bpm_cont:       localStorage.getItem('ms2_dj_bpm_cont_'    + u),
+    dj_bpm_tol:        localStorage.getItem('ms2_dj_bpm_tol_'     + u),
+    dj_bpm_base:       localStorage.getItem('ms2_dj_bpm_base_'    + u),
+    dj_harmonic:       localStorage.getItem('ms2_dj_harmonic_'    + u),
+    dj_genre_on:       localStorage.getItem('ms2_dj_genre_on_'    + u),
+    dj_genre_mode:     localStorage.getItem('ms2_dj_genre_mode_'  + u),
+    dj_genre_list:     localStorage.getItem('ms2_dj_genre_list_'  + u),
+    dj_duration_on:    localStorage.getItem('ms2_dj_duration_on_' + u),
+    dj_min_duration:   localStorage.getItem('ms2_dj_min_duration_' + u),
+    dj_max_duration:   localStorage.getItem('ms2_dj_max_duration_' + u),
+    dj_duration_unknown: localStorage.getItem('ms2_dj_duration_unknown_' + u),
     dj_ignore:         localStorage.getItem('ms2_dj_ignore_'      + u),
     dj_artist_history: localStorage.getItem('ms2_dj_artist_history_' + u),
     show_genres:  localStorage.getItem('ms2_show_genres_'  + u),
@@ -23315,6 +23351,7 @@ function _applyServerSettings(data) {
     ls('ms2_dj_filter_words_' + u, prefs.dj_filter_words);
     try { S.djFilterWords = JSON.parse(prefs.dj_filter_words) || []; } catch(_) {}
   }
+  _applyDjMixPrefs(prefs);
   if (prefs.dj_ignore     != null) {
     try { _persistDjIgnore(JSON.parse(prefs.dj_ignore)); } catch(_) {}
   }

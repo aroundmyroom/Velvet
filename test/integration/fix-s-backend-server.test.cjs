@@ -164,6 +164,23 @@ describe('POST /api/v1/autodj/next', () => {
     assert.equal(song, null);
   });
 
+  it('follows the length window synced from the web player unless the scope sets one', async () => {
+    const prefs = p => fetch(`${srv.baseUrl}/api/v1/user/settings`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-access-token': adminToken }, body: JSON.stringify({ prefs: p }),
+    });
+    const seedFilepath = 'testlib/Artist A/Album X/01 - Track One.mp3';
+    assert.equal((await prefs({ dj_duration_on: '1', dj_min_duration: '3600', dj_max_duration: '0', dj_duration_unknown: '0' })).status, 200);
+    try {
+      assert.equal((await (await next(adminToken, {})).json()).song, null);
+      assert.equal((await (await next(adminToken, { seedFilepath })).json()).song, null);
+      assert.ok((await (await next(adminToken, { scope: { maxDuration: 3600 } })).json()).song, 'the client scope wins');
+      await prefs({ dj_duration_on: '0' });
+      assert.ok((await (await next(adminToken, { seedFilepath })).json()).song);
+    } finally {
+      await prefs({ dj_duration_on: '0' });
+    }
+  });
+
   it('validates the body', async () => {
     assert.equal((await next(adminToken, { recent: 'x' })).status, 400);
     assert.equal((await next(adminToken, { recent: Array(201).fill('a/b') })).status, 400);
