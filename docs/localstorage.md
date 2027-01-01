@@ -125,7 +125,9 @@ Built inline with the same `ms2_dj_<name>_<username>` pattern: `filter_on`,
 `duration_unknown`, `min_duration`, `max_duration`.
 
 Written by `_uKey`: `autodj` (`'1'` = Auto-DJ was on when the page closed),
-`dj_similar` (similar-artists mode), `dj_dice` (dice animation), `aidj` (AI DJ toggle).
+`dj_similar` (similar-artists mode), `dj_dice` (dice animation), `aidj` (AI DJ toggle), `dj_learn_skips`
+(learn from skips, `'0'` = off) and `dj_learn_skip_songs` / `dj_learn_skip_artists` / `dj_learn_skip_genres`
+(what a skip counts against; always `'1'` or `'0'`, absent = on).
 
 ### Queue and audiobooks
 

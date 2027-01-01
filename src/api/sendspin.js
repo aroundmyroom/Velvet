@@ -164,6 +164,7 @@ SCHEMAS.autoDj = Joi.object({
   settings: Joi.object({
     similar: Joi.boolean(),
     learnSkips: Joi.boolean(),
+    learnSkipKinds: Joi.array().items(Joi.string().valid('songs', 'artists', 'genres')).unique(),
     bpmContinuity: Joi.boolean(),
     bpmBase: Joi.number().min(20).max(300).allow(null),
     bpmTolerance: Joi.number().min(0).max(100),

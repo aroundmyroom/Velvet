@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { skipProfileFor, applySkipLearning, skipPenalty } from '../autodj/skip-learning.js';
+import { skipProfileFor, applySkipLearning, skipPenalty, skipKinds } from '../autodj/skip-learning.js';
 import winston from 'winston';
 import Joi from 'joi';
 import path from 'node:path';
@@ -1028,7 +1028,7 @@ export function setup(velvet) {
       // absent (as before) until a rule exists — see util/genre-family-cache.js.
       const families = genreFamilyResolver();
       // Learned from skips: songs skipped twice lately drop out, the rest carry a penalty for the client's score
-      const skips = req.body.learnSkips === false ? null : skipProfileFor(req.user.username);
+      const skips = skipProfileFor(req.user.username, skipKinds(req.body, db.getUserSettings(req.user.username).prefs));
       return res.json({ songs: applySkipLearning(pool.songs, skips).map(s => {
         const o = renderMetadataObj(s);
         const f = families?.resolve(s);

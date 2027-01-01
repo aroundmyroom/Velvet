@@ -163,6 +163,7 @@ const S = {
   djSimilar: localStorage.getItem('ms2_dj_similar_' + _u) === '1',
   djDice:    localStorage.getItem('ms2_dj_dice_'    + _u) === '1',  // default OFF
   djLearnSkips: localStorage.getItem('ms2_dj_learn_skips_' + _u) !== '0',  // default ON; stored as '0' when off
+  djLearnFrom: Object.fromEntries(['songs', 'artists', 'genres'].map(k => [k, localStorage.getItem(`ms2_dj_learn_skip_${k}_` + _u) !== '0'])),
   djArtistHistory: (JSON.parse(localStorage.getItem('ms2_dj_artist_history_' + _u) || 'null') || []).slice(-500),  // rolling list of last N distinct artists
   // Auto-DJ keyword filter — default OFF; words stored as JSON array
   djFilterEnabled: localStorage.getItem('ms2_dj_filter_on_' + _u) === '1',
@@ -2729,8 +2730,13 @@ async function _djFetchBatch(escapeOpts = {}) {
     artists:       artistFilter,
     ignoreArtists: _djCooldownList(),
     learnSkips:    S.djLearnSkips,
+    learnSkipKinds: _djLearnKinds(),
     returnAll:     true,
   });
+}
+
+function _djLearnKinds() {
+  return Object.keys(S.djLearnFrom).filter(k => S.djLearnFrom[k]);
 }
 
 // What a Velvet Room's Auto-DJ needs to pick exactly like this player: the
@@ -2742,6 +2748,7 @@ async function _djRoomSettings() {
     scope: _djScopeBody(),
     similar: !!S.djSimilar,
     learnSkips: S.djLearnSkips,
+    learnSkipKinds: _djLearnKinds(),
     bpmContinuity: !!S.djBpmContinuity,
     bpmBase: S.djBpmBase ?? null,
     bpmTolerance: S.djBpmTolerance,
@@ -13536,6 +13543,7 @@ async function _renderDjLearned() {
       <div class="dj-learned-title">${title}</div>
       <div class="dj-filter-tags">${items.map(i => `<span class="dj-filter-tag${i.excluded ? ' dj-learned-excluded' : ''}" title="${esc(t('player.autodj.learnedSkips', { count: i.skips }))}">${esc(i.label)}<button class="dj-filter-tag-rm dj-learned-rm" data-kind="${kind}" data-key="${esc(i.key)}" title="${t('player.autodj.learnedForget')}">×</button></span>`).join('')}</div>
     </div>` : '';
+  for (const k of ['artists', 'genres', 'songs']) if (!S.djLearnFrom[k]) d[k] = [];
   const empty = !d.artists.length && !d.genres.length && !d.songs.length;
   box.innerHTML = empty
     ? `<div class="autodj-opt-hint">${t('player.autodj.learnedEmpty')}</div>`
@@ -13632,6 +13640,13 @@ async function viewAutoDJ() {
               <input type="checkbox" id="dj-learn-skips" ${S.djLearnSkips ? 'checked' : ''}>
               <span class="toggle-sw-track"><span class="toggle-sw-thumb"></span></span>
             </label>
+          </div>
+          <div class="dj-genre-mode dj-learn-kinds" id="dj-learn-kinds" style="${S.djLearnSkips ? '' : 'display:none'}">
+            <span class="dj-learn-kinds-label">${t('player.autodj.learnKindsLabel')}</span>
+            ${[['songs', 'learnKindSongs'], ['artists', 'learnKindArtists'], ['genres', 'learnKindGenres']].map(([k, key]) => `
+            <label class="dj-genre-radio">
+              <input type="checkbox" class="dj-learn-kind" data-kind="${k}" ${S.djLearnFrom[k] ? 'checked' : ''}> ${t('player.autodj.' + key)}
+            </label>`).join('')}
           </div>
           <div id="dj-learned" class="dj-learned" style="${S.djLearnSkips ? '' : 'display:none'}"></div>
         </div>
@@ -13797,9 +13812,16 @@ ${_webAnimSupported ? `
     _syncPrefs();
     document.getElementById('dj-learned').style.display = S.djLearnSkips ? '' : 'none';
     if (S.djLearnSkips) _renderDjLearned();
+    document.getElementById('dj-learn-kinds').style.display = S.djLearnSkips ? '' : 'none';
     toast(t(S.djLearnSkips ? 'player.toast.learnSkipsOn' : 'player.toast.learnSkipsOff'));
   });
   if (S.djLearnSkips) _renderDjLearned();
+  document.querySelectorAll('.dj-learn-kind').forEach(cb => cb.addEventListener('change', () => {
+    S.djLearnFrom[cb.dataset.kind] = cb.checked;
+    localStorage.setItem(_uKey(`dj_learn_skip_${cb.dataset.kind}`), cb.checked ? '1' : '0');
+    _syncPrefs();
+    _renderDjLearned();
+  }));
   document.getElementById('dj-similar').addEventListener('change', e => {
     S.djSimilar = e.target.checked;
     S.djSimilar
@@ -23219,6 +23241,9 @@ function _collectPrefs() {
     autodj:            localStorage.getItem('ms2_autodj_'         + u),
     dj_similar:        localStorage.getItem('ms2_dj_similar_'     + u),
     dj_learn_skips:    localStorage.getItem('ms2_dj_learn_skips_' + u),
+    dj_learn_skip_songs:   localStorage.getItem('ms2_dj_learn_skip_songs_'   + u),
+    dj_learn_skip_artists: localStorage.getItem('ms2_dj_learn_skip_artists_' + u),
+    dj_learn_skip_genres:  localStorage.getItem('ms2_dj_learn_skip_genres_'  + u),
     dj_dice:           localStorage.getItem('ms2_dj_dice_'        + u),
     dj_min_rating:     localStorage.getItem('ms2_dj_min_rating_'  + u),
     dj_vpaths:         localStorage.getItem('ms2_dj_vpaths_'      + u),
@@ -23317,6 +23342,10 @@ function _applyServerSettings(data) {
   if (prefs.autodj        != null) ls('ms2_autodj_' + u, prefs.autodj);
   if (prefs.dj_similar    != null) { ls('ms2_dj_similar_' + u, prefs.dj_similar); S.djSimilar = prefs.dj_similar === '1'; }
   if (prefs.dj_learn_skips != null) { ls('ms2_dj_learn_skips_' + u, prefs.dj_learn_skips); S.djLearnSkips = prefs.dj_learn_skips !== '0'; }
+  for (const k of ['songs', 'artists', 'genres']) {
+    const v = prefs[`dj_learn_skip_${k}`];
+    if (v != null) { ls(`ms2_dj_learn_skip_${k}_` + u, v); S.djLearnFrom[k] = v !== '0'; }
+  }
   if (prefs.dj_dice       != null) { ls('ms2_dj_dice_' + u, prefs.dj_dice); S.djDice = prefs.dj_dice === '1'; }
   if (prefs.dj_min_rating != null) { ls('ms2_dj_min_rating_' + u, prefs.dj_min_rating); S.djMinRating = Number.parseInt(prefs.dj_min_rating || '0'); }
   if (prefs.dj_vpaths     != null) {

@@ -1,5 +1,6 @@
-// Auto-DJ learns from skips: a DJ pick skipped early counts against the song, its artist and its genre,
-// weighed against DJ picks of the same artist / genre that were listened to. Recent skips weigh most.
+// Auto-DJ learns from skips: a DJ pick skipped early counts against the song, its artist and its genre
+// (each can be switched off), weighed against DJ picks of the same artist / genre that were listened to.
+// Recent skips weigh most.
 // The result is a 0..1 penalty per song that both scorers subtract (webapp/app.js _djScoreSong and
 // scoring.js scoreSong). Documented in docs/autodj-scoring.md.
 
@@ -31,8 +32,28 @@ function genreKey(genre) {
   return String(genre || '').trim().toLowerCase();
 }
 
+const SKIP_KINDS = ['songs', 'artists', 'genres'];
+
 export function learningEnabled(prefs) {
   return prefs?.dj_learn_skips !== '0';
+}
+
+// Which of songs / artists / genres a skip counts against: each on unless its synced pref is '0'
+export function learnedKinds(prefs) {
+  return SKIP_KINDS.filter(k => prefs?.[`dj_learn_skip_${k}`] !== '0');
+}
+
+// A caller's own switches (a browser request, a room's player) win over the user's synced prefs
+export function skipKinds(own, prefs) {
+  const on = typeof own?.learnSkips === 'boolean' ? own.learnSkips : learningEnabled(prefs);
+  if (!on) return [];
+  return Array.isArray(own?.learnSkipKinds) ? SKIP_KINDS.filter(k => own.learnSkipKinds.includes(k)) : learnedKinds(prefs);
+}
+
+// The profile with the kinds that are switched off left empty; null when nothing is learned from
+export function onlyKinds(profile, kinds) {
+  if (!profile || !kinds.length) return null;
+  return Object.fromEntries(SKIP_KINDS.map(k => [k, kinds.includes(k) ? profile[k] : new Map()]));
 }
 
 export function invalidateSkipProfile(userId) {
@@ -96,13 +117,17 @@ export function isExcluded(song, profile) {
   return !!(profile && song.hash && (profile.songs.get(song.hash)?.recent ?? 0) >= EXCLUDE_SKIPS);
 }
 
-export function skipProfileFor(userId) {
+function fullProfileFor(userId) {
   const hit = cache.get(userId);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.profile;
   const now = Date.now();
   const profile = buildSkipProfile(db.getAutoDjPickEvents(userId, now - LOOKBACK_MS), db.getAutoDjForgets(userId), now);
   cache.set(userId, { at: now, profile });
   return profile;
+}
+
+export function skipProfileFor(userId, kinds = SKIP_KINDS) {
+  return kinds.length ? onlyKinds(fullProfileFor(userId), kinds) : null;
 }
 
 // Drops songs skipped twice lately, unless that leaves nothing.
