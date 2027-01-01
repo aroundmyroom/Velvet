@@ -139,7 +139,9 @@ never removed, so turning something off reaches the other browsers.
 
 Written by `_uKey`: `autodj` (`'1'` = Auto-DJ was on when the page closed, `'0'` = off),
 `dj_similar` (similar-artists mode, `'1'`/`'0'`), `dj_learn_skips` (learn from skips,
-`'1'`/`'0'`, absent = on), `dj_dice` (dice animation, `'1'`/`'0'`), `aidj` (AI DJ toggle).
+`'1'`/`'0'`, absent = on), `dj_learn_skip_songs` / `dj_learn_skip_artists` /
+`dj_learn_skip_genres` (what a skip counts against; always `'1'` or `'0'`, absent = on),
+`dj_dice` (dice animation, `'1'`/`'0'`), `aidj` (AI DJ toggle).
 
 ### Queue and audiobooks
 

@@ -202,6 +202,14 @@ client uses that path any more.
 **Learn from skips** (Auto-DJ settings, on by default, synced as the pref `dj_learn_skips`; `'0'` = off) makes
 Auto-DJ play fewer songs like the ones you skip. The code is `src/autodj/skip-learning.js`.
 
+Under the switch, **A skip counts against** has three checkboxes: **Song**, **Artist** and **Genre**, all on by
+default. Synced as `dj_learn_skip_songs`, `dj_learn_skip_artists` and `dj_learn_skip_genres`, always stored as
+`'1'` or `'0'` (absent = on). A kind that is off adds no penalty: with only **Song** on, a skip never touches the
+artist or a broad genre tag; without **Song**, no song is left out of the pool either. The skips are still
+recorded, so turning a kind back on brings back what was learned for it. `skipKinds()` decides the kinds (a
+caller's own `learnSkips` / `learnSkipKinds` win, otherwise the synced prefs) and `skipProfileFor(user, kinds)`
+hands the scorers a profile in which the kinds that are off are empty.
+
 - **What counts.** Only songs Auto-DJ picked itself (`play_events.dj_pick = 1`: the web player sends a pick trace
   with the play start, a room marks its DJ songs). A skip counts when it came early: under 30 s, or under 30 % of
   a long track. A pick played to at least half counts as listened.
@@ -213,10 +221,11 @@ Auto-DJ play fewer songs like the ones you skip. The code is `src/autodj/skip-le
   `0.15 × skipPenalty` (`_djScoreSong` in the browser, `scoreSong` on the server; the parity test covers it). A
   song skipped twice within 30 days is left out of the pool, unless nothing else is left.
 - **Where.** The browser's batch (`random-songs` with `returnAll` adds `metadata['skip-penalty']`), Velvet Rooms
-  (the room follows its player's switch), the TV app / Server Remote (`/api/v1/autodj/next`) and the Subsonic
+  (the room follows its player's switches), the TV app / Server Remote (`/api/v1/autodj/next`) and the Subsonic
   radio. The profile is cached per user for 10 minutes and rebuilt at every skip.
-- **What you see.** Under the switch: the artists, genres and songs it learned, each with a forget button
-  (`POST /api/v1/autodj/learned/forget`), and **Forget everything learned** (`…/learned/reset`). Forgetting stores a
+  The TV app, Server Remote and the Subsonic radio (so also Subsonic apps like Sharesonic) follow the synced prefs.
+- **What you see.** Under the switch: the artists, genres and songs it learned (only the kinds that are on), each
+  with a forget button (`POST /api/v1/autodj/learned/forget`), and **Forget everything learned** (`…/learned/reset`). Forgetting stores a
   timestamp in `autodj_forget`; skips from before it are ignored, newer skips count again.
 
 ## Clients without their own Auto-DJ (`POST /api/v1/autodj/next`)

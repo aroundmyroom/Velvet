@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isQuickSkip, buildSkipProfile, skipPenalty, isExcluded, applySkipLearning, learnedSummary, learningEnabled,
+  learnedKinds, skipKinds, onlyKinds,
 } from '../src/autodj/skip-learning.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -76,5 +77,50 @@ describe('Auto-DJ skip learning', () => {
     assert.equal(learningEnabled({}), true);
     assert.equal(learningEnabled(null), true);
     assert.equal(learningEnabled({ dj_learn_skips: '0' }), false);
+  });
+
+  it('learns only from the kinds that are switched on', () => {
+    const p = buildSkipProfile([skip(), skip({ started_at: NOW - 3 * DAY })], [], NOW);
+    const same = { hash: 'h1', artist: 'Artist A', genre: 'Disco' };
+    const artistOnly = { hash: 'x', artist: 'Artist A', genre: 'Rock' };
+    const genreOnly = { hash: 'y', artist: 'Someone Else', genre: 'Disco' };
+    const songs = onlyKinds(p, ['songs']);
+    assert.ok(skipPenalty(same, songs) > 0);
+    assert.equal(skipPenalty(artistOnly, songs), 0, 'a skip does not touch the artist');
+    assert.equal(skipPenalty(genreOnly, songs), 0, 'nor the genre');
+    assert.equal(isExcluded(same, songs), true);
+
+    const artists = onlyKinds(p, ['artists']);
+    assert.ok(skipPenalty(artistOnly, artists) > 0);
+    assert.equal(skipPenalty(genreOnly, artists), 0);
+    assert.equal(isExcluded(same, artists), false, 'without songs nothing is left out');
+    assert.deepEqual(applySkipLearning([{ hash: 'h1' }, { hash: 'h9' }], artists), [{ hash: 'h1' }, { hash: 'h9' }]);
+
+    const genres = onlyKinds(p, ['genres']);
+    assert.ok(skipPenalty(genreOnly, genres) > 0);
+    assert.equal(skipPenalty(artistOnly, genres), 0);
+
+    assert.equal(skipPenalty(same, onlyKinds(p, ['songs', 'artists', 'genres'])), skipPenalty(same, p));
+    assert.equal(onlyKinds(p, []), null);
+    assert.equal(onlyKinds(null, ['songs']), null);
+    assert.equal(p.artists.size, 1, 'the cached profile itself is left whole');
+  });
+
+  it('reads the kinds from the synced prefs, all on by default', () => {
+    assert.deepEqual(learnedKinds({}), ['songs', 'artists', 'genres']);
+    assert.deepEqual(learnedKinds(null), ['songs', 'artists', 'genres']);
+    assert.deepEqual(learnedKinds({ dj_learn_skip_songs: '1', dj_learn_skip_artists: '0', dj_learn_skip_genres: '0' }), ['songs']);
+    assert.deepEqual(skipKinds({}, { dj_learn_skip_genres: '0' }), ['songs', 'artists']);
+    assert.deepEqual(skipKinds({}, { dj_learn_skips: '0' }), [], 'the main switch turns every kind off');
+    assert.deepEqual(skipKinds(undefined, { dj_learn_skips: '0' }), []);
+  });
+
+  it("lets a caller's own switches win over the synced prefs", () => {
+    const prefs = { dj_learn_skips: '0', dj_learn_skip_artists: '0' };
+    assert.deepEqual(skipKinds({ learnSkips: true }, prefs), ['songs', 'genres'], 'own main switch, synced kinds');
+    assert.deepEqual(skipKinds({ learnSkips: true, learnSkipKinds: ['genres', 'songs', 'bogus'] }, prefs), ['songs', 'genres']);
+    assert.deepEqual(skipKinds({ learnSkips: false, learnSkipKinds: ['songs'] }, {}), []);
+    assert.deepEqual(skipKinds({ learnSkipKinds: [] }, {}), []);
+    assert.deepEqual(skipKinds({ learnSkipKinds: ['artists'] }, prefs), [], 'the synced main switch still counts without an own one');
   });
 });

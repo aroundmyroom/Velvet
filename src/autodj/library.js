@@ -11,7 +11,7 @@ import { ARTIST_COOLDOWN } from './scoring.js';
 import { rootVpathOf } from '../util/vpath.js';
 import { genreGroupsFrom } from '../util/genre-merge.js';
 import { bpmSettings, genreFilter, durationScope } from './prefs.js';
-import { skipProfileFor, applySkipLearning, skipPenalty, learningEnabled } from './skip-learning.js';
+import { skipProfileFor, applySkipLearning, skipPenalty, skipKinds } from './skip-learning.js';
 
 // The library-wide pool (no similar-artist list) is drawn from one random
 // sample per request instead of loading the whole library for every pick.
@@ -26,10 +26,10 @@ function ignoreKey(a) {
   return String(a || '').toLowerCase().replaceAll('.', '');
 }
 
-// The user's skip profile, or null when they turned learning off. A room passes its own player's switch.
+// The user's skip profile, limited to the kinds they learn from, or null when learning is off.
+// A room passes its own player's switches.
 function skipsFor(username, prefs, own) {
-  const on = typeof own === 'boolean' ? own : learningEnabled(prefs);
-  return on ? skipProfileFor(username) : null;
+  return skipProfileFor(username, skipKinds(own, prefs));
 }
 
 function learnedSong(song, skips) {
@@ -234,7 +234,7 @@ function pickScope(vpaths, own) {
 async function pickNext({ seedRow, seedIsDj, historyRows = [], username, vpaths, settings = {}, state = null, label }) {
   const t0 = Date.now();
   const families = genreFamilyResolver();
-  const skips = skipsFor(username, userPrefs(username), settings.learnSkips);
+  const skips = skipsFor(username, userPrefs(username), settings);
   const toSong = row => learnedSong(songFromRow(row, families), skips);
   const scope = pickScope(vpaths, settings.scope || {});
   const fetchRows = opts => applySkipLearning(db.getAllFilesWithMetadata(vpaths, username, opts), skips);

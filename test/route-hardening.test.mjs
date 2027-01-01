@@ -139,6 +139,16 @@ describe('route hardening', () => {
     assert.ok(skipped?.metadata['skip-penalty'] > 0);
     const off = await (await post(srv.baseUrl, '/api/v1/db/random-songs', token, { returnAll: true, learnSkips: false })).json();
     assert.equal(off.songs.find(s => s.filepath === fp)?.metadata['skip-penalty'], undefined);
+    const penaltyWith = async body => (await (await post(srv.baseUrl, '/api/v1/db/random-songs', token, { returnAll: true, ...body })).json())
+      .songs.find(s => s.filepath === fp)?.metadata['skip-penalty'];
+    assert.equal(await penaltyWith({ learnSkipKinds: [] }), undefined);
+    const artistOnly = await penaltyWith({ learnSkipKinds: ['artists'] });
+    assert.ok(artistOnly > 0 && artistOnly < skipped.metadata['skip-penalty'], 'only the artist share is left');
+    const settings = prefs => post(srv.baseUrl, '/api/v1/user/settings', token, { prefs });
+    await settings({ dj_learn_skip_songs: '0', dj_learn_skip_artists: '0', dj_learn_skip_genres: '0' });
+    assert.equal(await penaltyWith({}), undefined, 'the synced prefs count when the request names no kinds');
+    assert.ok(await penaltyWith({ learnSkipKinds: ['songs'] }) > 0, 'the request wins over the prefs');
+    await settings({ dj_learn_skip_songs: '1', dj_learn_skip_artists: '1', dj_learn_skip_genres: '1' });
 
     await post(srv.baseUrl, '/api/v1/autodj/learned/forget', token, { kind: 'artist', key: 'artist b' });
     assert.equal((await get()).artists.length, 0);
