@@ -127,7 +127,7 @@ const S = {
   supportedAudioFiles: {},  // populated from ping
   // Transcode
   transInfo:    null,  // { serverEnabled, defaultCodec, defaultBitrate, defaultAlgorithm }
-  transEnabled: !!localStorage.getItem('ms2_trans_'          + _u),
+  transEnabled: localStorage.getItem('ms2_trans_'          + _u) === '1',
   transCodec:   localStorage.getItem('ms2_trans_codec_'     + _u) || '',
   transBitrate: localStorage.getItem('ms2_trans_bitrate_'   + _u) || '',
   transAlgo:    localStorage.getItem('ms2_trans_algo_'      + _u) || '',
@@ -436,7 +436,7 @@ function _renderTimes() {
 function _toggleTimeFlipped(e) {
   e.stopPropagation();   // prevent click bubbling to the seek bar container
   S.timeFlipped = !S.timeFlipped;
-  localStorage.setItem('ms2_time_flipped_' + S.username, S.timeFlipped ? '1' : '');
+  localStorage.setItem('ms2_time_flipped_' + S.username, S.timeFlipped ? '1' : '0');
   _syncPrefs();
   _renderTimes();
 }
@@ -3100,7 +3100,7 @@ function setAutoDJ(on, skipAutoStart) {
     _djLastPickFree = false;
   }
   S.autoDJ = on;
-  localStorage.setItem(_uKey('autodj'), on ? '1' : '');
+  localStorage.setItem(_uKey('autodj'), on ? '1' : '0');
   document.getElementById('dj-light').classList.toggle('dj-inactive', !on);
   _syncPrefs();
   _syncQueueLabel();
@@ -3170,8 +3170,7 @@ function setGapless(on, opts = {}) {
   }
 
   S.gapless = next;
-  if (S.gapless) localStorage.setItem(_uKey('gapless'), '1');
-  else localStorage.removeItem(_uKey('gapless'));
+  localStorage.setItem(_uKey('gapless'), S.gapless ? '1' : '0');
   _syncGaplessButton();
   _syncGaplessWaveformNote();
   _syncPrefs();
@@ -3215,7 +3214,7 @@ function setCrossfade(v) {
 
   if (next > 0 && S.gapless) {
     S.gapless = false;
-    localStorage.removeItem(_uKey('gapless'));
+    localStorage.setItem(_uKey('gapless'), '0');
     _setCrossfadeRestore(null);
     _syncGaplessButton();
   }
@@ -13791,9 +13790,7 @@ ${_webAnimSupported ? `
   };
   document.getElementById('dj-learn-skips').addEventListener('change', e => {
     S.djLearnSkips = e.target.checked;
-    S.djLearnSkips
-      ? localStorage.removeItem(_uKey('dj_learn_skips'))
-      : localStorage.setItem(_uKey('dj_learn_skips'), '0');
+    localStorage.setItem(_uKey('dj_learn_skips'), S.djLearnSkips ? '1' : '0');
     _syncPrefs();
     document.getElementById('dj-learned').style.display = S.djLearnSkips ? '' : 'none';
     if (S.djLearnSkips) _renderDjLearned();
@@ -13802,9 +13799,7 @@ ${_webAnimSupported ? `
   if (S.djLearnSkips) _renderDjLearned();
   document.getElementById('dj-similar').addEventListener('change', e => {
     S.djSimilar = e.target.checked;
-    S.djSimilar
-      ? localStorage.setItem(_uKey('dj_similar'), '1')
-      : localStorage.removeItem(_uKey('dj_similar'));
+    localStorage.setItem(_uKey('dj_similar'), S.djSimilar ? '1' : '0');
     _syncPrefs();
     _syncQueueLabel();
     toast(t(S.djSimilar ? 'player.toast.similarArtistsOn' : 'player.toast.similarArtistsOff'));
@@ -13817,9 +13812,7 @@ ${_webAnimSupported ? `
   if (_webAnimSupported) {
     document.getElementById('dj-dice-toggle').addEventListener('change', e => {
       S.djDice = e.target.checked;
-      S.djDice
-        ? localStorage.setItem(_uKey('dj_dice'), '1')
-        : localStorage.removeItem(_uKey('dj_dice'));
+      localStorage.setItem(_uKey('dj_dice'), S.djDice ? '1' : '0');
       _syncPrefs();
       toast(t(S.djDice ? 'player.toast.diceRollOn' : 'player.toast.diceRollOff'));
     });
@@ -13838,9 +13831,7 @@ ${_webAnimSupported ? `
   }
   document.getElementById('dj-filter-toggle').addEventListener('change', e => {
     S.djFilterEnabled = e.target.checked;
-    S.djFilterEnabled
-      ? localStorage.setItem('ms2_dj_filter_on_' + (S.username || ''), '1')
-      : localStorage.removeItem('ms2_dj_filter_on_' + (S.username || ''));
+    localStorage.setItem('ms2_dj_filter_on_' + (S.username || ''), S.djFilterEnabled ? '1' : '0');
     const inp = document.getElementById('dj-filter-input');
     if (inp) inp.disabled = !S.djFilterEnabled;
     _syncPrefs();
@@ -14134,8 +14125,8 @@ ${_webAnimSupported ? `
       localStorage.setItem(_djKey('vpaths'), JSON.stringify(S.djVpaths));
       S.djIgnore = []; // reset play history when sources change
       S.djArtistHistory = [];
-      localStorage.removeItem(_djKey('ignore'));
-      localStorage.removeItem(_djKey('artist_history'));
+      localStorage.setItem(_djKey('ignore'), '[]');
+      localStorage.setItem(_djKey('artist_history'), '[]');
       _syncPrefs();
     });
   }
@@ -15487,7 +15478,7 @@ function viewTranscode() {
   const optsEl = document.getElementById('tc-opts');
   document.getElementById('tc-enable').onchange = e => {
     S.transEnabled = e.target.checked;
-    S.transEnabled ? localStorage.setItem(_uKey('trans'), '1') : localStorage.removeItem(_uKey('trans'));
+    localStorage.setItem(_uKey('trans'), S.transEnabled ? '1' : '0');
     _syncPrefs();
     optsEl.classList.toggle('dimmed', !S.transEnabled);
     // Reload current song with new URL scheme
@@ -15501,17 +15492,17 @@ function viewTranscode() {
   };
   document.getElementById('tc-codec').onchange = e => {
     S.transCodec = e.target.value;
-    e.target.value ? localStorage.setItem(_uKey('trans_codec'), e.target.value) : localStorage.removeItem(_uKey('trans_codec'));
+    localStorage.setItem(_uKey('trans_codec'), e.target.value);
     _syncPrefs();
   };
   document.getElementById('tc-bitrate').onchange = e => {
     S.transBitrate = e.target.value;
-    e.target.value ? localStorage.setItem(_uKey('trans_bitrate'), e.target.value) : localStorage.removeItem(_uKey('trans_bitrate'));
+    localStorage.setItem(_uKey('trans_bitrate'), e.target.value);
     _syncPrefs();
   };
   document.getElementById('tc-algo').onchange = e => {
     S.transAlgo = e.target.value;
-    e.target.value ? localStorage.setItem(_uKey('trans_algo'), e.target.value) : localStorage.removeItem(_uKey('trans_algo'));
+    localStorage.setItem(_uKey('trans_algo'), e.target.value);
     _syncPrefs();
   };
 }
@@ -18373,9 +18364,7 @@ function viewYoutube() {
 
   // Save format preference on change
   document.getElementById('yt-format').addEventListener('change', e => {
-    e.target.value !== 'opus'
-      ? localStorage.setItem(_uKey('ytdl_format'), e.target.value)
-      : localStorage.removeItem(_uKey('ytdl_format'));
+    localStorage.setItem(_uKey('ytdl_format'), e.target.value);
   });
 
   // Poll until a ytdl job reaches 'done' or 'error' (max 10 min; 3 h with video, a concert is gigabytes;
@@ -19282,7 +19271,7 @@ function viewPlayback() {
   // ReplayGain toggle
   document.getElementById('rg-enable').addEventListener('change', e => {
     S.rgEnabled = e.target.checked;
-    S.rgEnabled ? localStorage.setItem(_uKey('rg'), '1') : localStorage.removeItem(_uKey('rg'));
+    localStorage.setItem(_uKey('rg'), S.rgEnabled ? '1' : '0');
     _syncPrefs();
     if (S.queue[S.idx]) _applyRGGain(S.queue[S.idx]);
     _mpvApplyAudioState();
@@ -19327,7 +19316,7 @@ function viewPlayback() {
   // Auto-resume toggle
   document.getElementById('auto-resume-enable').addEventListener('change', e => {
     S.autoResume = e.target.checked;
-    S.autoResume ? localStorage.setItem(_uKey('auto_resume'), '1') : localStorage.removeItem(_uKey('auto_resume'));
+    localStorage.setItem(_uKey('auto_resume'), S.autoResume ? '1' : '0');
     _syncPrefs();
     toast(t(S.autoResume ? 'player.toast.autoResumeOn' : 'player.toast.autoResumeOff'));
   });
@@ -19337,7 +19326,7 @@ function viewPlayback() {
     const btn = e.target.closest('.playback-seg-btn');
     if (!btn) return;
     S.barTop = btn.dataset.pos === 'top';
-    S.barTop ? localStorage.setItem(_uKey('bar_top'), '1') : localStorage.removeItem(_uKey('bar_top'));
+    localStorage.setItem(_uKey('bar_top'), S.barTop ? '1' : '0');
     _syncPrefs();
     applyBarPos(S.barTop);
     document.querySelectorAll('#bar-pos-seg .playback-seg-btn').forEach(b =>
@@ -19347,8 +19336,7 @@ function viewPlayback() {
   // Dynamic colours toggle
   document.getElementById('dyn-color-enable').addEventListener('change', e => {
     S.dynColor = e.target.checked;
-    // Store '0' when OFF (default is ON — key absent means enabled)
-    S.dynColor ? localStorage.removeItem(_uKey('dyn_color')) : localStorage.setItem(_uKey('dyn_color'), '0');
+    localStorage.setItem(_uKey('dyn_color'), S.dynColor ? '1' : '0');
     _syncPrefs();
     if (S.dynColor) {
       _lastThemeUrl = null;  // force re-sample
@@ -19375,7 +19363,7 @@ function viewPlayback() {
   // Genres visibility
   document.getElementById('show-genres-enable').addEventListener('change', e => {
     S.showGenres = e.target.checked;
-    S.showGenres ? localStorage.removeItem(_uKey('show_genres')) : localStorage.setItem(_uKey('show_genres'), '0');
+    localStorage.setItem(_uKey('show_genres'), S.showGenres ? '1' : '0');
     _applyNavVisibility();
     _syncPrefs();
     toast(t(S.showGenres ? 'player.toast.genresVisible' : 'player.toast.genresHidden'));
@@ -19384,7 +19372,7 @@ function viewPlayback() {
   // Decades visibility
   document.getElementById('show-decades-enable').addEventListener('change', e => {
     S.showDecades = e.target.checked;
-    S.showDecades ? localStorage.removeItem(_uKey('show_decades')) : localStorage.setItem(_uKey('show_decades'), '0');
+    localStorage.setItem(_uKey('show_decades'), S.showDecades ? '1' : '0');
     _applyNavVisibility();
     _syncPrefs();
     toast(t(S.showDecades ? 'player.toast.decadesVisible' : 'player.toast.decadesHidden'));
@@ -19464,9 +19452,7 @@ function viewPlayback() {
   const ytdlFmtSel = document.getElementById('ytdl-format-sel');
   if (ytdlFmtSel) {
     ytdlFmtSel.addEventListener('change', e => {
-      e.target.value === 'mp3'
-        ? localStorage.setItem(_uKey('ytdl_format'), 'mp3')
-        : localStorage.removeItem(_uKey('ytdl_format'));
+      localStorage.setItem(_uKey('ytdl_format'), e.target.value === 'mp3' ? 'mp3' : 'opus');
       _syncPrefs();
       toast(t(e.target.value === 'mp3' ? 'player.toast.ytFormatMp3' : 'player.toast.ytFormatOpus'));
     });
@@ -23305,10 +23291,10 @@ function _applyServerSettings(data) {
   if (prefs.ytdl_format   != null) ls('ms2_ytdl_format_' + u, prefs.ytdl_format);
   if (prefs.eq            != null) ls('ms2_eq_' + u, prefs.eq);
   if (prefs.eq_on         != null) ls('ms2_eq_on_' + u, prefs.eq_on);
-  if (prefs.trans         != null) { ls('ms2_trans_' + u, prefs.trans); S.transEnabled = !!prefs.trans; }
-  if (prefs.trans_algo    != null) { ls('ms2_trans_algo_' + u, prefs.trans_algo); S.transAlgo = prefs.trans_algo || ''; }
-  if (prefs.trans_bitrate != null) { ls('ms2_trans_bitrate_' + u, prefs.trans_bitrate); S.transBitrate = prefs.trans_bitrate || ''; }
-  if (prefs.trans_codec   != null) { ls('ms2_trans_codec_' + u, prefs.trans_codec); S.transCodec = prefs.trans_codec || ''; }
+  if (prefs.trans         != null) { ls('ms2_trans_' + u, prefs.trans); S.transEnabled = prefs.trans === '1'; }
+  if (prefs.trans_algo    != null) { localStorage.setItem('ms2_trans_algo_' + u, prefs.trans_algo); S.transAlgo = prefs.trans_algo || ''; }
+  if (prefs.trans_bitrate != null) { localStorage.setItem('ms2_trans_bitrate_' + u, prefs.trans_bitrate); S.transBitrate = prefs.trans_bitrate || ''; }
+  if (prefs.trans_codec   != null) { localStorage.setItem('ms2_trans_codec_' + u, prefs.trans_codec); S.transCodec = prefs.trans_codec || ''; }
   if (prefs.vu_mode       != null) ls('ms2_vu_mode_' + u, prefs.vu_mode);
   if (prefs.ppm_bright    != null) ls('ms2_ppm_bright_' + u, prefs.ppm_bright);
   if (prefs.ref           != null) ls('ms2_ref_' + u, prefs.ref);
@@ -23338,7 +23324,7 @@ function _applyServerSettings(data) {
   }
   if (prefs.show_genres  != null) { ls('ms2_show_genres_'  + u, prefs.show_genres);  S.showGenres  = prefs.show_genres  !== '0'; }
   if (prefs.show_decades != null) { ls('ms2_show_decades_' + u, prefs.show_decades); S.showDecades = prefs.show_decades !== '0'; }
-  if (prefs.pinned_view  != null) { S.pinnedView = _migratePinnedView(prefs.pinned_view || ''); ls('ms2_pinned_view_' + u, S.pinnedView); }
+  if (prefs.pinned_view  != null) { S.pinnedView = _migratePinnedView(prefs.pinned_view || ''); localStorage.setItem('ms2_pinned_view_' + u, S.pinnedView); }
   // Home view layout — shelf order and hidden cards synced across devices
   if (prefs.home_order  != null) ls('ms2_home_order_'  + u, prefs.home_order);
   if (prefs.home_hidden != null) ls('ms2_home_hidden_' + u, prefs.home_hidden);
@@ -23731,7 +23717,7 @@ function showApp() {
   // Apply stored audio output device to the main audio element
   _applyOutputDevice(audioEl).catch(() => {});
   // Restore auto-DJ state from previous session
-  if (localStorage.getItem(_uKey('autodj'))) { setAutoDJ(true, /*skipAutoStart=*/true); }
+  if (localStorage.getItem(_uKey('autodj')) === '1') { setAutoDJ(true, /*skipAutoStart=*/true); }
   // Guarantee a save on F5 / tab close
   window.addEventListener('beforeunload', () => {
     // Always save playing:false on unload — a refresh or tab close is always a pause.
@@ -24221,7 +24207,7 @@ document.querySelectorAll('.nav-btn').forEach(btn => {
   const PIN_SVG = `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none" style="pointer-events:none"><path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5v6l1 1 1-1v-6h5v-2z"/></svg>`;
   const PINNABLE_VIEWS = new Set(Object.keys(VIEW_ROUTES).filter(v => VIEW_ROUTES[v].pinnable));
 
-  if (!PINNABLE_VIEWS.has(S.pinnedView)) {
+  if (S.pinnedView && !PINNABLE_VIEWS.has(S.pinnedView)) {
     S.pinnedView = '';
     localStorage.removeItem('ms2_pinned_view_' + S.username);
   }
@@ -24244,7 +24230,7 @@ document.querySelectorAll('.nav-btn').forEach(btn => {
       const view = btn.dataset.view;
       if (S.pinnedView === view) {
         S.pinnedView = '';
-        localStorage.removeItem('ms2_pinned_view_' + S.username);
+        localStorage.setItem('ms2_pinned_view_' + S.username, '');
         toast(t('player.nav.unpinnedToast'));
       } else {
         S.pinnedView = view;
@@ -26163,7 +26149,7 @@ document.getElementById('balance').addEventListener('dblclick', () => {
   const el = document.getElementById('balance');
   el.value = 0;
   if (_pannerNode) _pannerNode.pan.value = 0;
-  localStorage.removeItem(_uKey('balance'));
+  localStorage.setItem(_uKey('balance'), '0');
   _syncPrefs();
   _mpvApplyAudioState();
 });
@@ -26171,7 +26157,7 @@ document.getElementById('bal-center-btn').addEventListener('click', () => {
   const el = document.getElementById('balance');
   el.value = 0;
   if (_pannerNode) _pannerNode.pan.value = 0;
-  localStorage.removeItem(_uKey('balance'));
+  localStorage.setItem(_uKey('balance'), '0');
   _syncPrefs();
   _mpvApplyAudioState();
 });
