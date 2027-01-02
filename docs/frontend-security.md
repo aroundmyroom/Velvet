@@ -32,6 +32,18 @@ If a value can come from the library, config, playlist name, artist name, or met
 - Outbound requests to user-supplied URLs go through `src/util/ssrf-check.js`: `safeFetch()` (checks every redirect hop, including DNS; caps the body at `maxBytes`, default 20 MB, and the whole exchange at `timeoutMs`, default 30 s) or `safeLookup` for `http.request` (pins the connection to the checked address). Do not call `fetch()` on a user URL directly.
 - `/album-art/*` and `/api/v1/radio/art` send `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, so a remote SVG station logo opened directly can never run script on Velvet's origin.
 
+## Vendored browser libraries
+
+Dependabot and `npm audit` only see `package-lock.json`; the browser libraries in `webapp/assets/js/lib/` are checked by hand against the GitHub advisory database:
+
+```
+gh api "advisories?ecosystem=npm&affects=<package>@<version>" --jq '.[].summary'
+```
+
+- `lib/axios.js` (admin UI) is `node_modules/axios/dist/axios.min.js`, the same version as the server dependency, with its `sourceMappingURL` line removed. Copy it again whenever the `axios` dependency is bumped.
+- `lib/simplewebauthn-browser.js` is copied from `@simplewebauthn/browser` in the same way and must match the server's `@simplewebauthn/server` major version.
+- Vue 2.7.16 (admin UI) has one low advisory, a ReDoS in the template compiler (CVE-2024-9506), with no fixed Vue 2 release. The admin templates are static, so no library or user text reaches the compiler.
+
 ## Static analysis
 
 The v0.7.0 audit ran [opengrep](https://github.com/opengrep/opengrep) 1.32.0 with the JavaScript, TypeScript, generic, Dockerfile, YAML, Bash and HTML packs of `opengrep-rules`, without a file-size limit (the two frontends are over 1 MB). Most HTML findings are pattern matches that cannot see `esc()`; real issues were found by checking every interpolation the pattern rules flagged. See `docs/dev/security-scan.md` for how to repeat it.

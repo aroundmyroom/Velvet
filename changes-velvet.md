@@ -1,3 +1,31 @@
+## v0.11.0 (2027-01-02)
+
+Security updates
+
+### Security
+
+- **minimatch 11.0.10 → 11.0.33** (with `@isaacs/nonrecursive-glob-match`
+  1.1.0 → 1.1.15). Fixes the six open Dependabot alerts (four moderate, two
+  low): a crafted glob pattern could use a lot of CPU or memory, and the
+  pattern cache could mix up options. Velvet loads minimatch through archiver
+  and the lint tools but never passes it a pattern, so none of this could be
+  triggered, but the version pin in `package.json` also blocked Dependabot's
+  own security updates. `npm audit` now reports no vulnerabilities.
+- **The admin UI's axios moves from 0.19.2 (2020) to 1.23.0**, the same
+  version the server uses. The old browser copy had many published
+  advisories; most apply only to Node, and none could be used against the
+  admin, but it no longer lags behind.
+- **js-cookie removed.** The admin UI only used it to clear the login cookie
+  on logout, which is now one line of plain JavaScript, as in the player.
+  This clears the js-cookie 2.2.1 advisory.
+- **Unused Materialize 1.0.0 files removed.** No page loaded them, but they
+  carried four XSS advisories.
+
+### Changed
+
+- axios 1.23.0, fast-xml-parser 5.12.2 and globals 17.15.1 (the open
+  Dependabot pull requests).
+
 ## v0.10.18 (2027-01-01)
 
 Choose what Auto-DJ learns from skips, the same Auto-DJ in every browser

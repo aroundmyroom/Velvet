@@ -26,7 +26,7 @@ const API = (() => {
     try { new BroadcastChannel('velvet').postMessage({ type: 'logout' }); } catch(e) {}
     localStorage.removeItem('token');
     localStorage.removeItem('ms2_token');
-    Cookies.remove('x-access-token');
+    document.cookie = 'x-access-token=; Max-Age=0; path=/; SameSite=Strict';
     document.location.assign(window.location.origin + '/');
   }
 
